@@ -51,14 +51,18 @@ EMERGENCY_FRESH = timedelta(hours=24)
 
 # Channel with emergency news per region. DTEK's own @dtek_ua is late, so Kyiv uses "єСвітло Київ".
 CHANNELS = {"kyiv": "esvitlo_kyiv_ua"}
-# Triggers, matched against posts of the channel (user-defined, 2026-11-20):
+# Triggers, matched against posts of the channel (user-defined, 2026-11-20, extended 2026-12-01):
 #   emergency start: "💡У Києві застосовані екстрені відключення світла!"
+#                    "💡У Києві застосовані аварійні відключення світла!"
 #   emergency end:   "💡Екстрені відключення світла у Києві скасовані."
-# Other posts (news, "schedules will apply tomorrow", "most of the city is without power",
-# reminders that "schedules do not apply during emergency outages") do not change the state.
-EMERGENCY_RE = r"екстрен\w*\s+відключ"
+#                    "💡Нагадуємо, що зараз діють графіки погодинних відключень."
+# The channel sometimes deletes the "скасовані" post minutes later, so the "зараз діють графіки"
+# reminder must end emergency mode too. Other posts (news, "schedules will apply tomorrow",
+# "most of the city is without power") do not change the state.
+EMERGENCY_RE = r"(екстрен|аварійн)\w*\s+відключ"
 APPLIED_RE = r"застосов\w*|запровадж\w*"
 CANCEL_RE = r"скасов\w*|скасува\w*"
+SCHEDULES_NOW_RE = r"(зараз|наразі|знову)\s+(діють|діятимуть)\s+графік"
 EMERGENCY_REPEAT = timedelta(hours=3)
 
 DEYE_EVERY = _seconds("DEYE_POLL_SECONDS", 300)   # seconds between Deye Cloud polls per inverter
@@ -124,14 +128,15 @@ def fetch_channel_posts(channel: str) -> list[dict]:
 
 
 def classify(post: dict) -> str | None:
-    """'emergency' (started), 'schedules_back' (cancelled) or None for every other post."""
+    """'emergency' (started), 'schedules_back' (cancelled / schedules apply now) or None."""
     text = post["text"]
-    if not re.search(EMERGENCY_RE, text, re.I):
-        return None
-    if re.search(CANCEL_RE, text, re.I):
+    if re.search(EMERGENCY_RE, text, re.I):
+        if re.search(CANCEL_RE, text, re.I):
+            return "schedules_back"
+        if re.search(APPLIED_RE, text, re.I):
+            return "emergency"
+    if re.search(SCHEDULES_NOW_RE, text, re.I):
         return "schedules_back"
-    if re.search(APPLIED_RE, text, re.I):
-        return "emergency"
     return None
 
 
@@ -197,6 +202,7 @@ class Bot:
         self.region = settings.region
         self.channel = CHANNELS.get(self.region)
         self.lock = threading.RLock()
+        self.save_lock = threading.Lock()
         self.state: dict = {"offset": 0, "chats": {}}
         self.dirty = False
         self.data: dict | None = None
@@ -221,16 +227,19 @@ class Bot:
         self.dirty = True
 
     def flush(self) -> None:
-        with self.lock:
-            if not self.dirty:
-                return
-            snapshot = json.loads(json.dumps(self.state))   # deep copy: threads keep changing the state
-            self.dirty = False
-        try:
-            self.store.save(snapshot)
-        except Exception as exc:
-            self.dirty = True
-            log(f"state save failed: {exc}")
+        # One save at a time: otherwise an older snapshot (saver thread) could be written after a newer one
+        # (immediate save after a grid change) and a restart would re-announce that change.
+        with self.save_lock:
+            with self.lock:
+                if not self.dirty:
+                    return
+                snapshot = json.loads(json.dumps(self.state))   # deep copy: threads keep changing the state
+                self.dirty = False
+            try:
+                self.store.save(snapshot)
+            except Exception as exc:
+                self.dirty = True
+                log(f"state save failed: {exc}")
 
     # ---------- data ----------
     def refresh(self) -> dict:
