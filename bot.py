@@ -354,8 +354,8 @@ class Bot:
             st["error_since"] = first
             if time.time() - first >= DEYE_STALE.total_seconds() and not st.get("error_alerted"):
                 self.send_alert(owner, f"🏠 {name}: cannot read Deye Cloud for {DEYE_STALE.seconds // 60} min: "
-                                    f"{html.escape(str(exc))}\nIf the token expired, run Deye token.bat on the PC "
-                                    f"and update DEYE_{inv.index}_TOKEN on Render.")
+                                    f"{html.escape(str(exc))}\nIf the token expired, run Deye register.bat again "
+                                    f"and send the new lines to the bot admin (slot DEYE_{inv.index}).")
                 st["error_alerted"] = True
             self.save()
             return
@@ -408,9 +408,8 @@ class Bot:
         today = date.today().isoformat()
         if days <= TOKEN_WARN_DAYS and st.get("token_warned") != today:
             when = "has expired" if days < 0 else f"expires in {days} day(s), on {inv.token_expires:%d.%m.%Y}"
-            self.send_alert(inv.owner_chat, f"🔑 {html.escape(inv.name)}: Deye token {when}. Run Deye token.bat on the "
-                                         f"PC and update DEYE_{inv.index}_TOKEN and DEYE_{inv.index}_TOKEN_EXPIRES "
-                                         f"in the Render Secret File.")
+            self.send_alert(inv.owner_chat, f"🔑 {html.escape(inv.name)}: Deye token {when}. Run Deye register.bat "
+                                         f"again and send the new lines to the bot admin (slot DEYE_{inv.index}).")
             st["token_warned"] = today
 
     # ---------- messages ----------
@@ -572,6 +571,30 @@ class Bot:
         log(f"channel {ch.chat_id}: group {ch.group}, tracker {ch.tracker} min, remind {ch.remind} min, "
             f"remind_on {ch.remind_on} min")
 
+    def setup_owner_group(self, inv: Inverter) -> None:
+        """DEYE_n_GROUP: subscribe the inverter owner's chat (private chat or channel) to that group,
+        unless the chat already has a group (set by /group or by CHANNEL_n_GROUP, which win)."""
+        if not inv.group:
+            return
+        try:
+            known = dtek.known_groups(self.refresh())
+        except Exception as exc:   # schedule mirror down at start: accept the group as given
+            log(f"group check skipped: {exc}")
+            known = None
+        if known is not None and dtek.group_key(inv.group) not in known:
+            log(f"WARNING: DEYE_{inv.index}_GROUP={inv.group} is not a known group, ignored")
+            return
+        is_channel = inv.owner_chat < 0
+        with self.lock:
+            chat = self.state["chats"].setdefault(str(inv.owner_chat), {"sent": {}, "reminded": []})
+            if chat.get("group"):
+                return
+            chat.update(group=inv.group, active=True, needs_status=True, is_channel=is_channel,
+                        tracker=chat.get("tracker", 10 if is_channel else 0),
+                        remind=chat.get("remind", 0), remind_on=chat.get("remind_on", 0))
+            self.save()
+        log(f"inverter {inv.index}: chat {inv.owner_chat} subscribed to group {inv.group}")
+
     def check_chat(self, chat_id: int, chat: dict, data: dict, now: datetime) -> None:
         group = chat["group"]
         if chat.pop("needs_status", False):   # channel: first status after setup; no "changed" alert for it
@@ -683,6 +706,8 @@ class Bot:
         self.load_state()
         for ch in self.settings.channels:
             self.setup_channel(ch)
+        for inv in self.inverters:
+            self.setup_owner_group(inv)
         try:
             self.tg.call("setMyCommands", commands=[{"command": c, "description": d} for c, d in COMMANDS])
         except Exception as exc:

@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 .git/
 tests/
+register/
 *.bat
 deye_token.py
 README.md

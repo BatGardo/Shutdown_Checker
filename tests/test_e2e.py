@@ -131,7 +131,7 @@ class FakeTelegram(BaseHTTPRequestHandler):
 
 # ---------- fake Deye ----------
 class DY:
-    volts = {"SN1": 231.0, "SN2": 229.0, "SN4": 230.0, "SN5": 232.0}
+    volts = {"SN1": 231.0, "SN2": 229.0, "SN4": 230.0, "SN5": 232.0, "SN6": 228.0}
     paths: list[str] = []
 
 
@@ -144,7 +144,7 @@ class FakeDeye(BaseHTTPRequestHandler):
         DY.paths.append(self.path)
         auth = self.headers.get("Authorization")
         sn = body.get("deviceList", [""])[0]
-        ok = (auth, sn) in (("Bearer TOK1", "SN1"), ("Bearer TOK2", "SN2"), ("Bearer TOK4", "SN4"), ("Bearer TOK5", "SN5"))
+        ok = (auth, sn) in (("Bearer TOK1", "SN1"), ("Bearer TOK2", "SN2"), ("Bearer TOK4", "SN4"), ("Bearer TOK5", "SN5"), ("Bearer TOK6", "SN6"))
         out = {"success": ok, "msg": None if ok else "token invalid"}
         if ok:
             out["deviceDataList"] = [{"deviceSn": sn, "collectionTime": int(time.time()), "dataList": [
@@ -203,7 +203,10 @@ def main():
            "CHANNEL_1_ID": str(CHANNEL), "CHANNEL_1_GROUP": "33.1", "CHANNEL_1_TRACKER": "10", "CHANNEL_1_REMIND": "15",
            "DEYE_5_NAME": "Second", "DEYE_5_TOKEN": "TOK5", "DEYE_5_DEVICE_SN": "SN5", "DEYE_5_OWNER_CHAT": str(CHANNEL2),
            "DEYE_5_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
-           "CHANNEL_2_ID": str(CHANNEL2), "CHANNEL_2_GROUP": "2.1", "CHANNEL_2_TRACKER": "0"}
+           "CHANNEL_2_ID": str(CHANNEL2), "CHANNEL_2_GROUP": "2.1", "CHANNEL_2_TRACKER": "0",
+           "DEYE_6_NAME": "Six", "DEYE_6_TOKEN": "TOK6", "DEYE_6_DEVICE_SN": "SN6", "DEYE_6_OWNER_CHAT": "6",
+           "DEYE_6_GROUP": "4.1", "DEYE_6_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
+           "DEYE_2_GROUP": "4.1"}
 
     def start():
         return subprocess.Popen([sys.executable, str(ROOT / "main.py")], cwd=ROOT, env=env,
@@ -278,6 +281,11 @@ def main():
               "channel status: schedule + channel-owned inverter line")
         check(not any("Home" in t for t in msgs(CHANNEL)), "channel does not see Home inverter")
         check(not any("🏠 Shared" in t for t in msgs(1)), "chat 1 does not see the channel inverter")
+        check(wait(lambda: any("<pre>" in t and "🏠 Six" in t for t in msgs(6))),
+              "DEYE_6_GROUP: owner chat 6 subscribed and got a status without /start")
+        bad41 = [t[:80] for t in msgs(2) if "4.1" in t]
+        check(wait(lambda: any("Group set to 33.1" in t for t in msgs(2))),
+              f"chat 2 chose 33.1 itself (messages mentioning 4.1: {bad41})")
         check(wait(lambda: len(msgs(CHANNEL2)) >= 1), "channel 2 got its status")
         ch2 = msgs(CHANNEL2)[0]
         check("🏠 Second: ✅ grid ON" in ch2 and "Shared" not in ch2, "channel 2 shows only its own inverter")
@@ -307,6 +315,11 @@ def main():
         check(wait(lambda: len(msgs(1)) > before), "restart: chat 1 answered")
         check("Send /start first" not in msgs(1)[-1] and "🏠 Home" in msgs(1)[-1],
               "restart: chat 1 remembered (no /start needed)")
+        time.sleep(4)   # let the restarted bot save its state
+        saved2 = json.loads(TG.files[TG.pinned["document"]["file_id"]])
+        check(saved2["chats"].get("2", {}).get("group") == "33.1",
+              f"restart: DEYE_2_GROUP=4.1 did not override chat 2's own group "
+              f"({saved2['chats'].get('2', {}).get('group')})")
         post(1, "/tracker 10")
         check(wait(lambda: TG.calls.count("editMessageMedia") > 0), "restart: state saved by editing the pin")
         check(TG.calls.count("sendDocument") == sends_before, "restart: no second state document")

@@ -87,6 +87,29 @@ For each Deye Cloud account:
 When the token is about to expire, the bot warns the owner 7 days ahead. Run `Deye token.bat` again with the
 same slot number and re-upload `.env`.
 
+### 3a. Other people's inverters
+
+People register their own Deye inverters; the admin only adds the lines to Render.
+
+1. Send the person the `register` folder (`Deye register.bat`, `deye_register.ps1` and the Ukrainian
+   step-by-step guide `Інструкція.txt`; write the bot's @username into the guide first). It needs nothing
+   but Windows (PowerShell), no Python.
+2. They sign in at [developer.deyecloud.com](https://developer.deyecloud.com) with their own Deye Cloud
+   account, create an application (AppId, AppSecret), run `Deye register.bat`, pick their inverter.
+   Their password and AppSecret stay on their PC; the tool prints 7 lines with `DEYE_N_…` (including
+   `DEYE_N_GROUP`, their outage group) and copies them. With `DEYE_n_GROUP` the bot subscribes the owner
+   chat or channel to that group by itself and posts the status there; a group the person later picks
+   with `/group` is kept.
+3. They send the bot `/myid` (or name the channel they want alerts in) and send you the lines.
+4. On Render add the lines with a free slot number instead of `N` (`DEYE_3_…`, `DEYE_4_…`, up to 20) and set
+   `DEYE_N_OWNER_CHAT` to their chat id or channel id. Render restarts the service by itself.
+5. Every ~60 days the bot warns the owner 7 days before the token expires; they run the tool again and send
+   you the new `TOKEN` and `TOKEN_EXPIRES`.
+
+Each person uses their own AppId, so their polling counts against their own Deye quota, not yours.
+The token gives access to their Deye account for ~60 days; the bot only reads, but keep the Render
+variables private.
+
 ### 4. GitHub
 
 Private repository `Shutdown_Checker` with everything in this folder except what `.gitignore` excludes

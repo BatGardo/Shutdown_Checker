@@ -60,6 +60,7 @@ class Inverter:
     token_expires: date | None = None
     voltage_key: str | None = None
     soc_key: str | None = None
+    group: str | None = None   # outage group of the owner; subscribes owner_chat if it has none yet
 
     @property
     def key(self) -> str:
@@ -122,7 +123,8 @@ def read_inverters(env: dict[str, str], warnings: list[str]) -> list[Inverter]:
         out.append(Inverter(
             index=n, name=env.get(p + "NAME") or f"Inverter {n}", token=token, device_sn=sn, owner_chat=owner,
             base_url=env.get(p + "BASE_URL") or DEFAULT_DEYE_BASE, token_expires=_date(env.get(p + "TOKEN_EXPIRES")),
-            voltage_key=env.get(p + "VOLTAGE_KEY") or None, soc_key=env.get(p + "SOC_KEY") or None))
+            voltage_key=env.get(p + "VOLTAGE_KEY") or None, soc_key=env.get(p + "SOC_KEY") or None,
+            group=(env.get(p + "GROUP") or "").strip().upper().removeprefix("GPV") or None))
     return out
 
 

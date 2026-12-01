@@ -4,6 +4,7 @@
 !.env.example
 bot_state.json
 *.tmp
+*.zip
 
 # python
 __pycache__/
