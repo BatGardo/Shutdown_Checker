@@ -225,8 +225,19 @@ def report_parts(data: dict, group: str, week: bool = False,
     out += ["", f"Schedule updated by DTEK: {data.get('fact', {}).get('update', '?')}"]
     status = data.get("lastUpdateStatus", {})
     if status and not status.get("ok", True):
-        out.append(f"Warning: mirror failed its last update ({status.get('message') or status.get('code')}).")
+        out.append(stale_warning(data.get("lastUpdated")))
     return header, out
+
+
+def stale_warning(last_ok: str | None) -> str:
+    """Plain-language warning when the mirror could not read the DTEK site on its last run."""
+    since = ""
+    try:
+        when = datetime.fromisoformat(last_ok.replace("Z", "+00:00")).astimezone()
+        since = f" since {when:%H:%M}" if when.date() == datetime.now().date() else f" since {when:%d.%m %H:%M}"
+    except (AttributeError, ValueError):
+        pass
+    return f"⚠️ DTEK site is not responding{since}, the schedule may be outdated."
 
 
 def signature(data: dict, gkey: str) -> str:
