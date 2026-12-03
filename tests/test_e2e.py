@@ -24,6 +24,7 @@ TOKEN = "123:TEST"
 STATE_CHAT = -100500
 CHANNEL = -100777
 CHANNEL2 = -100888
+CHANNEL3 = -100999   # inverter-only channel: CHANNEL_3_GROUP empty
 FAILS: list[str] = []
 
 
@@ -46,6 +47,7 @@ class TG:
     deleted: list[tuple[int, int]] = []
     loud: list[tuple[str, bool]] = []
     incoming: list[tuple[int, int, str]] = []
+    edits: list[tuple[int, int, str]] = []
 
 
 def parse_multipart(body: bytes, ctype: str) -> tuple[dict, dict]:
@@ -110,6 +112,9 @@ class FakeTelegram(BaseHTTPRequestHandler):
                 TG.ids.append((int(p["chat_id"]), TG.next_id, p["text"]))
                 TG.loud.append((p["text"], not p.get("disable_notification", False)))
                 return self.reply({"ok": True, "result": {"message_id": TG.next_id}})
+            if method == "editMessageText":
+                TG.edits.append((int(p["chat_id"]), int(p["message_id"]), p["text"]))
+                return self.reply({"ok": True, "result": {"message_id": int(p["message_id"])}})
             if method == "deleteMessage":
                 TG.deleted.append((int(p["chat_id"]), int(p["message_id"])))
                 return self.reply({"ok": True, "result": True})
@@ -131,7 +136,7 @@ class FakeTelegram(BaseHTTPRequestHandler):
 
 # ---------- fake Deye ----------
 class DY:
-    volts = {"SN1": 231.0, "SN2": 229.0, "SN4": 230.0, "SN5": 232.0, "SN6": 228.0}
+    volts = {"SN1": 231.0, "SN2": 229.0, "SN4": 230.0, "SN5": 232.0, "SN6": 228.0, "SN7": 227.0}
     paths: list[str] = []
 
 
@@ -144,7 +149,7 @@ class FakeDeye(BaseHTTPRequestHandler):
         DY.paths.append(self.path)
         auth = self.headers.get("Authorization")
         sn = body.get("deviceList", [""])[0]
-        ok = (auth, sn) in (("Bearer TOK1", "SN1"), ("Bearer TOK2", "SN2"), ("Bearer TOK4", "SN4"), ("Bearer TOK5", "SN5"), ("Bearer TOK6", "SN6"))
+        ok = (auth, sn) in (("Bearer TOK1", "SN1"), ("Bearer TOK2", "SN2"), ("Bearer TOK4", "SN4"), ("Bearer TOK5", "SN5"), ("Bearer TOK6", "SN6"), ("Bearer TOK7", "SN7"))
         out = {"success": ok, "msg": None if ok else "token invalid"}
         if ok:
             out["deviceDataList"] = [{"deviceSn": sn, "collectionTime": int(time.time()), "dataList": [
@@ -206,7 +211,10 @@ def main():
            "CHANNEL_2_ID": str(CHANNEL2), "CHANNEL_2_GROUP": "2.1", "CHANNEL_2_TRACKER": "0",
            "DEYE_6_NAME": "Six", "DEYE_6_TOKEN": "TOK6", "DEYE_6_DEVICE_SN": "SN6", "DEYE_6_OWNER_CHAT": "6",
            "DEYE_6_GROUP": "4.1", "DEYE_6_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
-           "DEYE_2_GROUP": "4.1"}
+           "DEYE_2_GROUP": "4.1",
+           "DEYE_7_NAME": "Seven", "DEYE_7_TOKEN": "TOK7", "DEYE_7_DEVICE_SN": "SN7", "DEYE_7_OWNER_CHAT": str(CHANNEL3),
+           "DEYE_7_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
+           "CHANNEL_3_ID": str(CHANNEL3), "CHANNEL_3_GROUP": "", "CHANNEL_3_TRACKER": "10"}
 
     def start():
         return subprocess.Popen([sys.executable, str(ROOT / "main.py")], cwd=ROOT, env=env,
@@ -296,6 +304,19 @@ def main():
         DY.volts["SN4"] = 230.0
         check(wait(lambda: any("Shared: grid is back" in t for t in msgs(CHANNEL))), "channel 1 gets grid back")
         channel_count = len(msgs(CHANNEL))
+
+        check(wait(lambda: len(msgs(CHANNEL3)) >= 1), "inverter-only channel 3 (no group) got a status")
+        ch3 = msgs(CHANNEL3)[0]
+        check("🏠 Seven: ✅ grid ON" in ch3 and "<pre>" not in ch3 and "Updated" in ch3 and "Shared" not in ch3,
+              f"channel 3 status: only its inverter, no schedule {ch3!r}")
+        ch3_status = next(mid for c, mid, t in TG.ids if c == CHANNEL3)
+        DY.volts["SN7"] = 0.0
+        check(wait(lambda: any("Seven: grid lost" in t for t in msgs(CHANNEL3))), "channel 3 gets its grid lost")
+        check(wait(lambda: any(c == CHANNEL3 and mid == ch3_status and "Seven" in t and "grid ON" not in t
+                               for c, mid, t in TG.edits)), "channel 3 status edited right after grid change")
+        DY.volts["SN7"] = 230.0
+        check(wait(lambda: any("Seven: grid is back" in t for t in msgs(CHANNEL3))), "channel 3 gets grid back")
+        channel3_count = len(msgs(CHANNEL3))
         check(wait(lambda: TG.pinned is not None), "state saved as pinned document")
         saved = json.loads(TG.files[TG.pinned["document"]["file_id"]])
         check(saved["chats"].get("1", {}).get("group") == "33.1", "saved state has chat 1 group")
@@ -326,6 +347,7 @@ def main():
         time.sleep(5)
         check(len(msgs(CHANNEL)) == channel_count, f"restart: channel status not reposted {[t[:60] for t in msgs(CHANNEL)[channel_count:]]}")
         check(len(msgs(CHANNEL2)) == 1, "restart: channel 2 status not reposted")
+        check(len(msgs(CHANNEL3)) == channel3_count, "restart: channel 3 status not reposted")
     finally:
         proc.terminate()
         out2 = proc.communicate(timeout=10)[0]

@@ -71,7 +71,7 @@ class Inverter:
 class Channel:
     """A Telegram channel the bot posts to (people only read it, so settings come from env)."""
     chat_id: int
-    group: str
+    group: str | None      # None: inverter-only channel (status shows only its inverters, no schedule)
     tracker: int = 10      # minutes between in-place status refreshes, 0 = off
     remind: int = 0        # minutes before an outage, 0 = off
     remind_on: int = 0     # minutes before power returns, 0 = off
@@ -130,17 +130,15 @@ def read_inverters(env: dict[str, str], warnings: list[str]) -> list[Inverter]:
 
 def read_channels(env: dict[str, str], warnings: list[str]) -> list[Channel]:
     """CHANNEL_1_ID, CHANNEL_1_GROUP, CHANNEL_1_TRACKER, CHANNEL_1_REMIND, CHANNEL_1_REMIND_ON; then 2, 3...
-    Unnumbered CHANNEL_ID / CHANNEL_GROUP / ... are accepted as one more channel."""
+    Unnumbered CHANNEL_ID / CHANNEL_GROUP / ... are accepted as one more channel.
+    An empty GROUP makes an inverter-only channel: no schedule, only its inverters' status and alerts."""
     out: list[Channel] = []
     prefixes = ["CHANNEL_"] + [f"CHANNEL_{n}_" for n in range(1, MAX_INVERTERS + 1)]
     for p in prefixes:
         chat_id = _int(env.get(p + "ID"))
         if chat_id is None:
             continue
-        group = (env.get(p + "GROUP") or "").strip().upper().removeprefix("GPV")
-        if not group:
-            warnings.append(f"{p}ID is set but {p}GROUP is empty: that channel is skipped")
-            continue
+        group = (env.get(p + "GROUP") or "").strip().upper().removeprefix("GPV") or None
         if any(c.chat_id == chat_id for c in out):
             warnings.append(f"{p}ID repeats another channel: skipped")
             continue

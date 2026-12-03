@@ -401,6 +401,7 @@ class Bot:
                         f"{deye.battery(reading)}")
                 self.send_alert(owner, text, loud=True)   # the only messages with sound
                 log(f"{inv.key}: grid {'on' if present else 'off'}")
+                self.refresh_status(owner)
             if present != st.get("present"):
                 announced = st.get("present") is not None
                 st.update(present=present, since=when.isoformat())
@@ -409,6 +410,17 @@ class Bot:
                     self.flush()
                     return
         self.save()
+
+    def refresh_status(self, chat_id: int) -> None:
+        """Edit the chat's status in place right away (after a grid change), if it has one."""
+        chat = self.state["chats"].get(str(chat_id))
+        if not chat or not chat.get("active") or not chat.get("status_msg"):
+            return
+        try:
+            self.update_status(chat_id, self.status(chat.get("group"), chat_id=chat_id))
+            chat["tracker_last"] = time.time()
+        except Exception as exc:
+            log(f"chat {chat_id}: status refresh failed: {exc}")
 
     def warn_token(self, inv: Inverter, st: dict) -> None:
         if not inv.token_expires:
@@ -422,7 +434,7 @@ class Bot:
             st["token_warned"] = today
 
     # ---------- messages ----------
-    def status(self, group: str, week: bool = False, chat_id: int | None = None) -> str:
+    def status(self, group: str | None, week: bool = False, chat_id: int | None = None) -> str:
         post = self.emergency_now()
         if not self.channel:
             mode = None
@@ -433,6 +445,9 @@ class Bot:
             mode = "Mode: unknown, news channel unavailable"
         else:
             mode = "Mode: 📋 schedules apply"
+        if not group:   # inverter-only chat: no schedule
+            lines = self.inverter_lines(chat_id) + ([mode] if mode else [])
+            return "\n".join(html.escape(line) for line in lines) + f"\n<i>Updated {datetime.now():%H:%M}</i>"
         header, body = dtek.report_parts(self.refresh(), group, week, mode)
         header = self.inverter_lines(chat_id) + header
         return ("\n".join(html.escape(line) for line in header) + "\n" + pre("\n".join(body))
@@ -554,7 +569,8 @@ class Bot:
         now = datetime.now()
         self.check_channel()
         with self.lock:
-            chats = [(k, c) for k, c in self.state["chats"].items() if c.get("active") and c.get("group")]
+            chats = [(k, c) for k, c in self.state["chats"].items()
+                     if c.get("active") and (c.get("group") or self.owned(int(k)))]
         for key, chat in chats:
             try:
                 self.check_chat(int(key), chat, data, now)
@@ -577,7 +593,9 @@ class Bot:
             chat.update(group=ch.group, tracker=ch.tracker, remind=ch.remind, remind_on=ch.remind_on,
                         active=True, is_channel=True)
             self.save()
-        log(f"channel {ch.chat_id}: group {ch.group}, tracker {ch.tracker} min, remind {ch.remind} min, "
+        if not ch.group and not self.owned(ch.chat_id):
+            log(f"WARNING: channel {ch.chat_id} has no group and no inverter (DEYE_n_OWNER_CHAT): nothing to post")
+        log(f"channel {ch.chat_id}: group {ch.group or 'none (inverter only)'}, tracker {ch.tracker} min, remind {ch.remind} min, "
             f"remind_on {ch.remind_on} min")
 
     def setup_owner_group(self, inv: Inverter) -> None:
@@ -605,11 +623,17 @@ class Bot:
         log(f"inverter {inv.index}: chat {inv.owner_chat} subscribed to group {inv.group}")
 
     def check_chat(self, chat_id: int, chat: dict, data: dict, now: datetime) -> None:
-        group = chat["group"]
+        group = chat.get("group")
         if chat.pop("needs_status", False):   # channel: first status after setup; no "changed" alert for it
-            chat["sent"] = day_hashes(data, group, now)
+            chat["sent"] = day_hashes(data, group, now) if group else {}
             self.send_status(chat_id, self.status(group, chat_id=chat_id))
             chat["tracker_last"] = time.time()
+        tracker = chat.get("tracker", 0)
+        if not group:   # inverter-only chat: just keep its status fresh
+            if tracker and time.time() - chat.get("tracker_last", 0) >= tracker * 60 - TICK / 2:
+                self.update_status(chat_id, self.status(None, chat_id=chat_id))
+                chat["tracker_last"] = time.time()
+            return
         hashes = day_hashes(data, group, now)
         old = chat.get("sent", {})
         changed = [d for d, h in hashes.items() if old.get(d) != h]
@@ -619,7 +643,6 @@ class Bot:
             chat["tracker_last"] = time.time()
             log(f"chat {chat_id}: {title.lower()} ({', '.join(changed)})")
         chat["sent"] = hashes
-        tracker = chat.get("tracker", 0)
         if tracker and time.time() - chat.get("tracker_last", 0) >= tracker * 60 - TICK / 2:
             self.update_status(chat_id, self.status(group, chat_id=chat_id))
             chat["tracker_last"] = time.time()
