@@ -208,7 +208,7 @@ def main():
            "CHANNEL_1_ID": str(CHANNEL), "CHANNEL_1_GROUP": "33.1", "CHANNEL_1_TRACKER": "10", "CHANNEL_1_REMIND": "15",
            "DEYE_5_NAME": "Second", "DEYE_5_TOKEN": "TOK5", "DEYE_5_DEVICE_SN": "SN5", "DEYE_5_OWNER_CHAT": str(CHANNEL2),
            "DEYE_5_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
-           "CHANNEL_2_ID": str(CHANNEL2), "CHANNEL_2_GROUP": "2.1", "CHANNEL_2_TRACKER": "0",
+           "CHANNEL_2_ID": str(CHANNEL2), "CHANNEL_2_GROUP": "2.1", "CHANNEL_2_TRACKER": "0", "CHANNEL_2_LANG": "uk",
            "DEYE_6_NAME": "Six", "DEYE_6_TOKEN": "TOK6", "DEYE_6_DEVICE_SN": "SN6", "DEYE_6_OWNER_CHAT": "6",
            "DEYE_6_GROUP": "4.1", "DEYE_6_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
            "DEYE_2_GROUP": "4.1",
@@ -296,7 +296,19 @@ def main():
               f"chat 2 chose 33.1 itself (messages mentioning 4.1: {bad41})")
         check(wait(lambda: len(msgs(CHANNEL2)) >= 1), "channel 2 got its status")
         ch2 = msgs(CHANNEL2)[0]
-        check("🏠 Second: ✅ grid ON" in ch2 and "Shared" not in ch2, "channel 2 shows only its own inverter")
+        check("🏠 Second: ✅ є мережа" in ch2 and "Shared" not in ch2, "channel 2 shows only its own inverter")
+        check(all(w in ch2 for w in ("Режим:", "Оновлено", "Світло є", "Графік оновлено ДТЕК"))
+              and "Updated" not in ch2 and "Power on" not in ch2, "CHANNEL_2_LANG=uk: channel 2 status in Ukrainian")
+        check(not any("Режим:" in t for t in msgs(CHANNEL)), "channel 1 stays in English")
+        post(6, "/lang uk")
+        check(wait(lambda: any("Мова: українська" in t for t in msgs(6))), "/lang uk answered in Ukrainian")
+        check(wait(lambda: any("<pre>" in t and "🏠 Six: ✅ є мережа" in t and "Режим:" in t for t in msgs(6))),
+              "/lang uk: status redrawn in Ukrainian")
+        post(6, "/remind 15")
+        check(wait(lambda: any("Попереджу за 15 хв" in t for t in msgs(6))), "/lang uk: command replies in Ukrainian")
+        with TG.lock:
+            check("setMyCommands" in TG.calls and TG.calls.count("setMyCommands") >= 2,
+                  "bot menu set for en and uk")
         check(ch.split("<pre>")[1] != ch2.split("<pre>")[1], "channels show their own groups (33.1 vs 2.1)")
         DY.volts["SN4"] = 0.0
         check(wait(lambda: any("Shared: grid lost" in t for t in msgs(CHANNEL))), "channel 1 gets its grid lost")

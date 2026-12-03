@@ -23,6 +23,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 
+from texts import t
+
 DEFAULT_BASE = "https://eu1-developer.deyecloud.com/v1.0"
 GRID_MIN_VOLTS = 100.0       # below this the grid is considered absent
 GRID_MIN_HZ = 40.0
@@ -159,33 +161,31 @@ def battery(reading: dict) -> str:
     return f"🔋 {reading['soc']:g}%" if reading.get("soc") is not None else "🔋 ?"
 
 
-def short(reading: dict, name: str = "Inverter") -> str:
+def short(reading: dict, name: str = "Inverter", lang: str = "en") -> str:
     """One status line: '🏠 Home: ✅ grid ON · 🔋 95%'; data age only when it is old."""
     if reading["present"] is None:
-        state = "❓ grid unknown"
+        state = t(lang, "grid_unknown")
     else:
-        state = "✅ grid ON" if reading["present"] else "❌ grid OFF"
+        state = t(lang, "grid_on" if reading["present"] else "grid_off")
     line = f"🏠 {name}: {state} · {battery(reading)}"
     if reading.get("at"):
         age = int((datetime.now() - reading["at"]).total_seconds() // 60)
         if age > 10:
-            line += f" (data {age} min old)"
+            line += t(lang, "data_old", n=age)
     return line
 
 
-def describe(reading: dict, name: str = "Inverter") -> str:
+def describe(reading: dict, name: str = "Inverter", lang: str = "en") -> str:
     if reading["present"] is None:
-        state = "❓ unknown (no grid voltage in inverter data)"
-    elif reading["present"]:
-        state = "✅ grid ON"
+        state = t(lang, "grid_unknown_long")
     else:
-        state = "❌ grid OFF"
+        state = t(lang, "grid_on" if reading["present"] else "grid_off")
     parts = []
     if reading["volts"] is not None:
-        parts.append(f"{reading['volts']:g} V")
+        parts.append(f"{reading['volts']:g} {t(lang, 'volt')}")
     if reading["hz"] is not None:
-        parts.append(f"{reading['hz']:g} Hz")
+        parts.append(f"{reading['hz']:g} {t(lang, 'hertz')}")
     if reading["at"]:
         age = int((datetime.now() - reading["at"]).total_seconds() // 60)
-        parts.append(f"data {reading['at']:%H:%M}, {max(age, 0)} min ago")
+        parts.append(t(lang, "data_at", t=f"{reading['at']:%H:%M}", n=max(age, 0)))
     return f"🏠 {name}: {state} · {battery(reading)}" + (f" ({', '.join(parts)})" if parts else "")

@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+import texts
+
 HERE = Path(__file__).resolve().parent
 ENV_FILES = [Path("/etc/secrets/.env"), HERE / ".env"]
 DEFAULT_DEYE_BASE = "https://eu1-developer.deyecloud.com/v1.0"
@@ -75,6 +77,7 @@ class Channel:
     tracker: int = 10      # minutes between in-place status refreshes, 0 = off
     remind: int = 0        # minutes before an outage, 0 = off
     remind_on: int = 0     # minutes before power returns, 0 = off
+    lang: str | None = None  # "en" / "uk"; None = DEFAULT_LANG
 
 
 @dataclass
@@ -86,6 +89,7 @@ class Settings:
     state_chat_id: int | None = None
     port: int = 10000
     telegram_api: str = "https://api.telegram.org"
+    default_lang: str = "en"   # chats without /lang or CHANNEL_n_LANG
     inverters: list[Inverter] = field(default_factory=list)
     channels: list[Channel] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -144,8 +148,11 @@ def read_channels(env: dict[str, str], warnings: list[str]) -> list[Channel]:
             continue
         minutes = lambda key, default: max(0, _int(env.get(p + key)) if _int(env.get(p + key)) is not None
                                            else default)
+        lang = texts.norm_lang(env.get(p + "LANG"))
+        if env.get(p + "LANG") and not lang:
+            warnings.append(f"{p}LANG={env[p + 'LANG']} is not en or uk: default language used")
         out.append(Channel(chat_id=chat_id, group=group, tracker=minutes("TRACKER", 10),
-                           remind=minutes("REMIND", 0), remind_on=minutes("REMIND_ON", 0)))
+                           remind=minutes("REMIND", 0), remind_on=minutes("REMIND_ON", 0), lang=lang))
     return out
 
 
@@ -164,8 +171,11 @@ def settings() -> Settings:
         state_chat_id=_int(env.get("STATE_CHAT_ID")),
         port=_int(env.get("PORT")) or 10000,
         telegram_api=(env.get("TELEGRAM_API") or "https://api.telegram.org").rstrip("/"),
+        default_lang=texts.norm_lang(env.get("DEFAULT_LANG")) or "en",
         warnings=warnings,
     )
+    if env.get("DEFAULT_LANG") and not texts.norm_lang(env.get("DEFAULT_LANG")):
+        warnings.append(f"DEFAULT_LANG={env['DEFAULT_LANG']} is not en or uk: English used")
     s.inverters = read_inverters(env, warnings)
     s.channels = read_channels(env, warnings)
     if s.mode == "webhook" and s.state_chat_id is None:

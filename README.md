@@ -61,7 +61,8 @@ as an administrator with **Post messages** and **Delete messages of others**. Fo
 | Variable | Meaning |
 |---|---|
 | `CHANNEL_n_ID` | channel id (`-100…`, found the same way as `STATE_CHAT_ID`) |
-| `CHANNEL_n_GROUP` | outage group shown in that channel, e.g. `33.1` |
+| `CHANNEL_n_GROUP` | outage group shown in that channel, e.g. `33.1`; empty = inverter-only channel (no schedule) |
+| `CHANNEL_n_LANG` | `uk` or `en`; empty = `DEFAULT_LANG` (itself `en` by default). Private chats switch with `/lang uk` |
 | `CHANNEL_n_TRACKER` | minutes between in-place status refreshes (no notification), `0` = off; default 10 |
 | `CHANNEL_n_REMIND` / `CHANNEL_n_REMIND_ON` | minutes before an outage / before power returns, `0` = off |
 

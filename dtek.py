@@ -22,6 +22,9 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import texts
+from texts import t
+
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config.json"
 MIRROR = "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/{region}.json"
@@ -37,8 +40,6 @@ HALVES = {
     "mfirst": ("maybe", "on"),
     "msecond": ("on", "maybe"),
 }
-LABEL = {"off": "NO POWER", "maybe": "possible outage", "on": "power on"}
-DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 # ---------- config and data ----------
@@ -110,23 +111,23 @@ def times(slots: list[str], state: str) -> list[str]:
     return [f"  {hhmm(a)}-{hhmm(b)}" for a, b, s in intervals(slots) if s == state]
 
 
-def describe(slots: list[str]) -> list[str]:
+def describe(slots: list[str], lang: str = "en") -> list[str]:
     """Outages of one day (power-on times are listed separately, see power_on)."""
     off, maybe = times(slots, "off"), times(slots, "maybe")
     if not off and not maybe:
-        return ["  no outages"]
-    lines = off or ["  none"]
+        return [t(lang, "no_outages")]
+    lines = off or [t(lang, "none")]
     if maybe:
-        lines += ["  possible outage:"] + ["  " + t for t in maybe]
-    lines.append(f"  total without power: {slots.count('off') / 2:g} h")
+        lines += [t(lang, "possible")] + ["  " + m for m in maybe]
+    lines.append(t(lang, "total_off", h=f"{slots.count('off') / 2:g}"))
     return lines
 
 
-def power_on(slots: list[str]) -> list[str]:
+def power_on(slots: list[str], lang: str = "en") -> list[str]:
     on = times(slots, "on")
     if not on:
-        return ["  none"]
-    return on + [f"  total with power: {slots.count('on') / 2:g} h"]
+        return [t(lang, "none")]
+    return on + [t(lang, "total_on", h=f"{slots.count('on') / 2:g}")]
 
 
 def fact_days(data: dict, gkey: str) -> list[tuple[datetime, list[str]]]:
@@ -145,29 +146,26 @@ def preset_day(data: dict, gkey: str, weekday: int) -> list[str] | None:
     return half_slots(week[str(weekday + 1)])
 
 
-ICON = {"on": "✅ power on", "off": "❌ NO POWER", "maybe": "⚠️ possible outage"}
-
-
-def now_status(slots: list[str], now: datetime, next_day: list[str] | None = None) -> str:
+def now_status(slots: list[str], now: datetime, next_day: list[str] | None = None, lang: str = "en") -> str:
     """'✅ power on until 11:30'; looks into tomorrow when the state lasts past midnight."""
     cur = now.hour * 2 + (1 if now.minute >= 30 else 0)
     state = slots[cur]
     nxt = next((i for i in range(cur + 1, 48) if slots[i] != state), None)
     if nxt is not None:
-        until = f"until {hhmm(nxt)}"
+        until = t(lang, "until", t=hhmm(nxt))
     elif next_day:
         tom = next((i for i in range(48) if next_day[i] != state), None)
-        until = f"until tomorrow {hhmm(tom)}" if tom is not None else "until end of tomorrow"
+        until = t(lang, "until_tomorrow", t=hhmm(tom)) if tom is not None else t(lang, "until_end_tomorrow")
     else:
-        until = "until end of day"
-    return f"{ICON[state]} {until}"
+        until = t(lang, "until_end_day")
+    return f"{t(lang, 'state_' + state)} {until}"
 
 
 # ---------- output ----------
 
-def day_title(day: datetime, now: datetime) -> str:
-    rel = {0: "today ", 1: "tomorrow "}.get((day.date() - now.date()).days, "")
-    return f"{rel}{day:%d.%m} ({DAYS[day.weekday()]})"
+def day_title(day: datetime, now: datetime, lang: str = "en") -> str:
+    rel = {0: t(lang, "today"), 1: t(lang, "tomorrow")}.get((day.date() - now.date()).days, "")
+    return f"{rel}{day:%d.%m} ({texts.days(lang)[day.weekday()]})"
 
 
 def report(data: dict, group: str, week: bool = False, mode: str | None = None) -> str:
@@ -177,7 +175,7 @@ def report(data: dict, group: str, week: bool = False, mode: str | None = None) 
 
 
 def report_parts(data: dict, group: str, week: bool = False,
-                 mode: str | None = None) -> tuple[list[str], list[str]]:
+                 mode: str | None = None, lang: str = "en") -> tuple[list[str], list[str]]:
     """(header, body). Header: power now, mode (no title; report() adds it for the console). Body: power-on times, outages, update time.
     mode: optional line about schedules vs emergency outages, supplied by the bot."""
     gkey = group_key(group)
@@ -200,44 +198,44 @@ def report_parts(data: dict, group: str, week: bool = False,
 
     out = []
     if today:
-        out.append(now_status(today, now, tomorrow) + (" (by weekly template, NOT reliable)" if from_template else ""))
+        out.append(now_status(today, now, tomorrow, lang) + (t(lang, "by_template") if from_template else ""))
     else:
-        out.append("❓ unknown, no schedule for today")
+        out.append(t(lang, "unknown_today"))
     if mode:
         out.append(mode)
     if from_template:
-        out.append("DTEK has not published today's actual schedule.")
+        out.append(t(lang, "no_actual"))
 
     header, out = out, []
     for day, slots in days:
-        out += ["", f"✅ Power on {day_title(day, now)}:"] + power_on(slots)
+        out += ["", t(lang, "power_on_title", day=day_title(day, now, lang))] + power_on(slots, lang)
     for day, slots in days:
-        out += ["", f"❌ No power {day_title(day, now)}:"] + describe(slots)
+        out += ["", t(lang, "no_power_title", day=day_title(day, now, lang))] + describe(slots, lang)
     out = out[1:]   # no leading blank line
 
     if week:
-        out += ["", "Weekly plan (template, may differ from actual):"]
+        out += ["", t(lang, "week_title")]
         for wd in range(7):
             plan = preset_day(data, gkey, wd)
-            out.append(f" {DAYS[wd]}:")
-            out += describe(plan) if plan else ["  no data"]
+            out.append(f" {texts.days(lang)[wd]}:")
+            out += describe(plan, lang) if plan else [t(lang, "no_data")]
 
-    out += ["", f"Schedule updated by DTEK: {data.get('fact', {}).get('update', '?')}"]
+    out += ["", t(lang, "updated_by_dtek", t=data.get("fact", {}).get("update", "?"))]
     status = data.get("lastUpdateStatus", {})
     if status and not status.get("ok", True):
-        out.append(stale_warning(data.get("lastUpdated")))
+        out.append(stale_warning(data.get("lastUpdated"), lang))
     return header, out
 
 
-def stale_warning(last_ok: str | None) -> str:
+def stale_warning(last_ok: str | None, lang: str = "en") -> str:
     """Plain-language warning when the mirror could not read the DTEK site on its last run."""
     since = ""
     try:
         when = datetime.fromisoformat(last_ok.replace("Z", "+00:00")).astimezone()
-        since = f" since {when:%H:%M}" if when.date() == datetime.now().date() else f" since {when:%d.%m %H:%M}"
+        since = t(lang, "since", t=f"{when:%H:%M}" if when.date() == datetime.now().date() else f"{when:%d.%m %H:%M}")
     except (AttributeError, ValueError):
         pass
-    return f"⚠️ DTEK site is not responding{since}, the schedule may be outdated."
+    return t(lang, "stale", since=since)
 
 
 def signature(data: dict, gkey: str) -> str:

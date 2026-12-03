@@ -9,6 +9,7 @@ Commands:
     /remind 15        warn 15 min before power goes off (0 = off)
     /remind_on 15     warn 15 min before power comes back (0 = off)
     /deye             grid status and battery of the inverters linked to this chat
+    /lang uk          language of this chat: uk or en (texts in texts.py)
     /myid             this chat's id (for DEYE_n_OWNER_CHAT)
     /stop             unsubscribe
 
@@ -33,8 +34,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import deye
 import dtek
+import texts
 from config import Inverter, Settings
 from telegram import Telegram, TelegramError
+from texts import t
 
 def _seconds(name: str, default: int) -> int:
     """Intervals can be shortened through the environment (used by tests)."""
@@ -70,36 +73,12 @@ ALERT_TTL = _seconds("ALERT_TTL_SECONDS", 30 * 60)  # every message except the s
 DEYE_STALE = timedelta(minutes=20)  # no fresh data / API errors this long -> tell the owner
 TOKEN_WARN_DAYS = 7
 
-HELP = (
-    "I send the DTEK outage schedule for your group.\n\n"
-    "/group 33.1 - set your group\n"
-    "/now - current status and schedule\n"
-    "/week - weekly template\n"
-    "/tracker 10 - send the status every N minutes (0 = off)\n"
-    "/remind 15 - warn N minutes before an outage (0 = off)\n"
-    "/remind_on 15 - warn N minutes before power returns (0 = off)\n"
-    "/deye - inverter grid status and battery (owner chats only)\n"
-    "/myid - this chat's id\n"
-    "/stop - stop messages\n\n"
-    "Always on: schedule changes and emergency outage announcements.\n"
-    "Find your group by address: https://www.dtek-kem.com.ua/ua/shutdowns"
-)
+# Texts are in texts.py (English and Ukrainian). option: (max minutes, example, text when on, text when off)
 OPTIONS = {
-    "/tracker": (1440, "/tracker 10", "Tracker on: status every {} min.", "Tracker off."),
-    "/remind": (180, "/remind 15", "I will warn {} min before an outage.", "Outage reminder off."),
-    "/remind_on": (180, "/remind_on 15", "I will warn {} min before power returns.", "Power-back reminder off."),
+    "/tracker": (1440, "/tracker 10", "tracker_on", "tracker_off"),
+    "/remind": (180, "/remind 15", "remind_set", "remind_unset"),
+    "/remind_on": (180, "/remind_on 15", "remind_on_set", "remind_on_unset"),
 }
-COMMANDS = [
-    ("now", "Current status and schedule"),
-    ("group", "Set group, e.g. /group 33.1"),
-    ("tracker", "Status every N min, e.g. /tracker 10, 0 = off"),
-    ("remind", "Warn N min before outage, 0 = off"),
-    ("remind_on", "Warn N min before power returns, 0 = off"),
-    ("week", "Weekly template"),
-    ("deye", "Inverter grid status and battery"),
-    ("myid", "This chat's id"),
-    ("stop", "Stop messages"),
-]
 
 
 def log(msg: str) -> None:
@@ -140,12 +119,11 @@ def classify(post: dict) -> str | None:
     return None
 
 
-def emergency_message(post: dict, kind: str, channel: str) -> str:
+def emergency_message(post: dict, kind: str, lang: str = "en") -> str:
     """Short own alert; the channel's text is not copied, only linked."""
-    title = ("🚨 <b>Emergency outages started</b>: schedules do not apply" if kind == "emergency"
-             else "✅ <b>Emergency outages ended</b>: schedules apply again")
+    title = t(lang, "em_started" if kind == "emergency" else "em_ended")
     local = post["date"].astimezone().strftime("%H:%M")
-    return f"{title} ({local}). <a href=\"{post['url']}\">Source</a>"
+    return f"{title} ({local}). <a href=\"{post['url']}\">{t(lang, 'source')}</a>"
 
 
 # ---------- schedule helpers ----------
@@ -182,12 +160,12 @@ def outage_starts(data: dict, group: str, now: datetime) -> list[tuple[datetime,
     return out
 
 
-def span_end(begins: datetime, ends: datetime) -> str:
+def span_end(begins: datetime, ends: datetime, lang: str = "en") -> str:
     if ends.date() == begins.date():
         return f"{ends:%H:%M}"
     if ends == datetime.combine(begins.date() + timedelta(days=1), datetime.min.time()):
         return "24:00"
-    return f"{ends:%H:%M} next day"
+    return f"{ends:%H:%M}" + t(lang, "next_day")
 
 
 def pre(text: str) -> str:
@@ -265,6 +243,11 @@ class Bot:
         post = {**em["post"], "date": datetime.fromisoformat(em["post"]["date"])}
         return post if datetime.now(timezone.utc) - post["date"] < EMERGENCY_FRESH else None
 
+    def lang(self, chat_id: int | None) -> str:
+        """Chat language: set by /lang or CHANNEL_n_LANG, else DEFAULT_LANG."""
+        chat = self.state["chats"].get(str(chat_id)) if chat_id is not None else None
+        return (chat or {}).get("lang") or self.settings.default_lang
+
     # ---------- inverters ----------
     def owned(self, chat_id: int | None) -> list[Inverter]:
         return [inv for inv in self.inverters if chat_id is not None and inv.owner_chat == chat_id]
@@ -276,16 +259,16 @@ class Bot:
         return reading
 
     def inverter_lines(self, chat_id: int | None) -> list[str]:
-        lines = []
+        lines, lang = [], self.lang(chat_id)
         for inv in self.owned(chat_id):
             reading = self.readings.get(inv.key)
             if reading is None:
                 try:
                     reading = self.read_inverter(inv)
                 except Exception as exc:
-                    lines.append(f"🏠 {inv.name}: error ({exc})")
+                    lines.append(t(lang, "inverter_error", name=inv.name, err=exc))
                     continue
-            lines.append(deye.short(reading, inv.name))
+            lines.append(deye.short(reading, inv.name, lang))
         return lines
 
     # ---------- message housekeeping ----------
@@ -351,6 +334,7 @@ class Bot:
 
     def check_inverter(self, inv: Inverter) -> None:
         owner, name = inv.owner_chat, html.escape(inv.name)
+        lang = self.lang(owner)
         with self.lock:
             st = self.state.setdefault("deye", {}).setdefault(inv.key, {})
         self.warn_token(inv, st)
@@ -362,27 +346,25 @@ class Bot:
             first = st.get("error_since") or time.time()
             st["error_since"] = first
             if time.time() - first >= DEYE_STALE.total_seconds() and not st.get("error_alerted"):
-                self.send_alert(owner, f"🏠 {name}: cannot read Deye Cloud for {DEYE_STALE.seconds // 60} min: "
-                                    f"{html.escape(str(exc))}\nIf the token expired, run Deye register.bat again "
-                                    f"and send the new lines to the bot admin (slot DEYE_{inv.index}).")
+                self.send_alert(owner, t(lang, "deye_unreadable", name=name, n=DEYE_STALE.seconds // 60,
+                                         err=html.escape(str(exc)), i=inv.index))
                 st["error_alerted"] = True
             self.save()
             return
         if st.get("error_alerted"):
-            self.send_alert(owner, f"🏠 {name}: Deye Cloud is readable again.")
+            self.send_alert(owner, t(lang, "deye_readable", name=name))
         st.update(error_since=None, error_alerted=False)
 
         at = reading["at"]
         if at and datetime.now() - at > DEYE_STALE:
             if not st.get("stale"):
-                self.send_alert(owner, f"🏠 {name}: no fresh inverter data since {at:%d.%m %H:%M}. The logger or "
-                                    "its internet may be down, so the grid state is unknown.")
+                self.send_alert(owner, t(lang, "deye_stale", name=name, t=f"{at:%d.%m %H:%M}"))
                 st["stale"] = True
             self.save()
             return
         if st.get("stale"):
-            self.send_alert(owner, f"🏠 {name}: inverter data is fresh again. "
-                                   + html.escape(deye.short(reading, inv.name)))
+            self.send_alert(owner, t(lang, "deye_fresh", name=name,
+                                     line=html.escape(deye.short(reading, inv.name, lang))))
             st["stale"] = False
 
         present = reading["present"]
@@ -393,12 +375,11 @@ class Bot:
                 if st.get("since"):
                     mins = int((when - datetime.fromisoformat(st["since"])).total_seconds() // 60)
                     if mins > 0:
-                        took = f" after {mins // 60} h {mins % 60} min " + ("without grid" if present else "with grid")
-                volts = f" ({reading['volts']:g} V)" if reading["volts"] is not None else ""
-                text = (f"✅ <b>{name}: grid is back</b> at {when:%H:%M}{volts}{took}. {deye.battery(reading)}"
-                        if present else
-                        f"⚡ <b>{name}: grid lost</b> at {when:%H:%M}{took}. Running on the battery: "
-                        f"{deye.battery(reading)}")
+                        took = t(lang, "took_without" if present else "took_with", h=mins // 60, m=mins % 60)
+                volts = f" ({reading['volts']:g} {t(lang, 'volt')})" if reading["volts"] is not None else ""
+                text = (t(lang, "grid_back", name=name, t=f"{when:%H:%M}", volts=volts, took=took,
+                          bat=deye.battery(reading)) if present else
+                        t(lang, "grid_lost", name=name, t=f"{when:%H:%M}", took=took, bat=deye.battery(reading)))
                 self.send_alert(owner, text, loud=True)   # the only messages with sound
                 log(f"{inv.key}: grid {'on' if present else 'off'}")
                 self.refresh_status(owner)
@@ -428,30 +409,32 @@ class Bot:
         days = (inv.token_expires - date.today()).days
         today = date.today().isoformat()
         if days <= TOKEN_WARN_DAYS and st.get("token_warned") != today:
-            when = "has expired" if days < 0 else f"expires in {days} day(s), on {inv.token_expires:%d.%m.%Y}"
-            self.send_alert(inv.owner_chat, f"🔑 {html.escape(inv.name)}: Deye token {when}. Run Deye register.bat "
-                                         f"again and send the new lines to the bot admin (slot DEYE_{inv.index}).")
+            lang = self.lang(inv.owner_chat)
+            when = (t(lang, "token_expired") if days < 0 else
+                    t(lang, "token_expires", d=days, date=f"{inv.token_expires:%d.%m.%Y}"))
+            self.send_alert(inv.owner_chat, t(lang, "token_warn", name=html.escape(inv.name), when=when,
+                                              i=inv.index))
             st["token_warned"] = today
 
     # ---------- messages ----------
     def status(self, group: str | None, week: bool = False, chat_id: int | None = None) -> str:
+        lang = self.lang(chat_id)
         post = self.emergency_now()
         if not self.channel:
             mode = None
         elif post:
-            local = post["date"].astimezone().strftime("%d.%m %H:%M")
-            mode = f"Mode: 🚨 EMERGENCY outages, schedules do NOT apply (reported {local})"
+            mode = t(lang, "mode_emergency", t=post["date"].astimezone().strftime("%d.%m %H:%M"))
         elif not self.posts:
-            mode = "Mode: unknown, news channel unavailable"
+            mode = t(lang, "mode_unknown")
         else:
-            mode = "Mode: 📋 schedules apply"
+            mode = t(lang, "mode_schedules")
+        updated = f"\n<i>{t(lang, 'updated', t=f'{datetime.now():%H:%M}')}</i>"
         if not group:   # inverter-only chat: no schedule
             lines = self.inverter_lines(chat_id) + ([mode] if mode else [])
-            return "\n".join(html.escape(line) for line in lines) + f"\n<i>Updated {datetime.now():%H:%M}</i>"
-        header, body = dtek.report_parts(self.refresh(), group, week, mode)
+            return "\n".join(html.escape(line) for line in lines) + updated
+        header, body = dtek.report_parts(self.refresh(), group, week, mode, lang)
         header = self.inverter_lines(chat_id) + header
-        return ("\n".join(html.escape(line) for line in header) + "\n" + pre("\n".join(body))
-                + f"\n<i>Updated {datetime.now():%H:%M}</i>")
+        return "\n".join(html.escape(line) for line in header) + "\n" + pre("\n".join(body)) + updated
 
     def process_update(self, update: dict) -> None:
         with self.lock:
@@ -477,10 +460,10 @@ class Bot:
         cmd = cmd.split("@")[0].lower()
         key = str(chat_id)
         chat = self.state["chats"].get(key)
+        lang = self.lang(chat_id)
 
         if cmd == "/myid":
-            self.send_alert(chat_id, f"This chat's id: <code>{chat_id}</code>\nPut it into DEYE_n_OWNER_CHAT to get "
-                                  "that inverter's alerts here.")
+            self.send_alert(chat_id, t(lang, "myid", id=chat_id))
             return
         if cmd == "/start":
             with self.lock:
@@ -488,7 +471,7 @@ class Bot:
                                                             "tracker": 0, "sent": {}, "reminded": []})
                 chat["active"] = True
                 self.save()
-            self.send_alert(chat_id, html.escape(HELP))
+            self.send_alert(chat_id, html.escape(t(lang, "help")))
             if chat.get("group"):
                 self.send_status(chat_id, self.status(chat["group"], chat_id=chat_id))
             return
@@ -496,22 +479,33 @@ class Bot:
             self.handle_deye(chat_id)
             return
         if chat is None:
-            self.send_alert(chat_id, "Send /start first.")
+            self.send_alert(chat_id, t(lang, "send_start"))
             return
 
-        if cmd == "/group" or dtek.group_key(cmd) in dtek.known_groups(self.refresh()):
+        if cmd == "/lang":
+            new = texts.norm_lang(arg)
+            if not new:
+                self.send_alert(chat_id, t(lang, "lang_usage"))
+                return
+            with self.lock:
+                chat["lang"] = new
+                self.save()
+            self.send_alert(chat_id, t(new, "lang_set"))
+            if chat.get("group") or self.owned(chat_id):   # redraw the status in the new language
+                self.send_status(chat_id, self.status(chat.get("group"), chat_id=chat_id))
+        elif cmd == "/group" or dtek.group_key(cmd) in dtek.known_groups(self.refresh()):
             value = arg.strip() if cmd == "/group" else cmd
             if not value:
-                self.send_alert(chat_id, f"Your group: {chat.get('group') or 'not set'}. Example: /group 33.1")
+                self.send_alert(chat_id, t(lang, "your_group", g=chat.get("group") or t(lang, "not_set")))
                 return
             if dtek.group_key(value) not in dtek.known_groups(self.refresh()):
-                self.send_alert(chat_id, f"Unknown group {html.escape(value)}. Example: /group 33.1")
+                self.send_alert(chat_id, t(lang, "unknown_group", g=html.escape(value)))
                 return
             group = value.upper().removeprefix("GPV")
             with self.lock:
                 chat.update(group=group, active=True, reminded=[], sent=day_hashes(self.refresh(), group, datetime.now()))
                 self.save()
-            self.send_status(chat_id, f"Group set to {group}.\n" + self.status(group, chat_id=chat_id))
+            self.send_status(chat_id, t(lang, "group_set", g=group) + "\n" + self.status(group, chat_id=chat_id))
         elif cmd in ("/now", "/today"):
             self.need_group(chat_id, chat) and self.send_status(chat_id, self.status(chat["group"], chat_id=chat_id))
         elif cmd == "/week":
@@ -522,8 +516,8 @@ class Bot:
             try:
                 minutes = max(0, min(limit, int(arg.strip())))
             except ValueError:
-                value = f"{chat[name]} min" if chat.get(name) else "off"
-                self.send_alert(chat_id, f"{cmd}: {value}. Example: {example} (0 = off)")
+                value = t(lang, "minutes", n=chat[name]) if chat.get(name) else t(lang, "off")
+                self.send_alert(chat_id, t(lang, "option_value", cmd=cmd, value=value, example=example))
                 return
             if name == "tracker" and 0 < minutes < 5:
                 minutes = 5
@@ -532,35 +526,35 @@ class Bot:
                 if name == "tracker":
                     chat["tracker_last"] = time.time()
                 self.save()
-            self.send_alert(chat_id, on_text.format(minutes) if minutes else off_text)
+            self.send_alert(chat_id, t(lang, on_text, n=minutes) if minutes else t(lang, off_text))
             if name == "tracker" and minutes and self.need_group(chat_id, chat):
                 self.send_status(chat_id, self.status(chat["group"], chat_id=chat_id))
         elif cmd == "/stop":
             with self.lock:
                 chat["active"] = False
                 self.save()
-            self.send_alert(chat_id, "Stopped. Send /start to subscribe again.")
+            self.send_alert(chat_id, t(lang, "stopped"))
         else:
-            self.send_alert(chat_id, html.escape(HELP))
+            self.send_alert(chat_id, html.escape(t(lang, "help")))
 
     def handle_deye(self, chat_id: int) -> None:
+        lang = self.lang(chat_id)
         mine = self.owned(chat_id)
         if not mine:
-            self.send_alert(chat_id, f"No inverter is linked to this chat. Its id is <code>{chat_id}</code>: put it "
-                                  "into DEYE_n_OWNER_CHAT in the Render Secret File.")
+            self.send_alert(chat_id, t(lang, "no_inverter", id=chat_id))
             return
         lines = []
         for inv in mine:
             try:
-                lines.append(deye.describe(self.read_inverter(inv), inv.name))
+                lines.append(deye.describe(self.read_inverter(inv), inv.name, lang))
             except Exception as exc:
-                lines.append(f"🏠 {inv.name}: Deye Cloud error ({exc})")
+                lines.append(t(lang, "deye_cloud_error", name=inv.name, err=exc))
         self.send_alert(chat_id, html.escape("\n".join(lines)))
 
     def need_group(self, chat_id: int, chat: dict) -> bool:
         if chat.get("group"):
             return True
-        self.send_alert(chat_id, "Set your group first, for example: /group 33.1")
+        self.send_alert(chat_id, t(self.lang(chat_id), "need_group"))
         return False
 
     # ---------- background ----------
@@ -590,13 +584,15 @@ class Bot:
                 chat.update(sent={}, reminded=[], needs_status=True)
             if not chat.get("status_msg"):
                 chat["needs_status"] = True
+            if chat.get("lang") != ch.lang and chat.get("status_msg"):
+                chat["needs_status"] = True   # repost the status in the new language
             chat.update(group=ch.group, tracker=ch.tracker, remind=ch.remind, remind_on=ch.remind_on,
-                        active=True, is_channel=True)
+                        lang=ch.lang, active=True, is_channel=True)
             self.save()
         if not ch.group and not self.owned(ch.chat_id):
             log(f"WARNING: channel {ch.chat_id} has no group and no inverter (DEYE_n_OWNER_CHAT): nothing to post")
         log(f"channel {ch.chat_id}: group {ch.group or 'none (inverter only)'}, tracker {ch.tracker} min, remind {ch.remind} min, "
-            f"remind_on {ch.remind_on} min")
+            f"remind_on {ch.remind_on} min, language {ch.lang or self.settings.default_lang}")
 
     def setup_owner_group(self, inv: Inverter) -> None:
         """DEYE_n_GROUP: subscribe the inverter owner's chat (private chat or channel) to that group,
@@ -638,10 +634,10 @@ class Bot:
         old = chat.get("sent", {})
         changed = [d for d, h in hashes.items() if old.get(d) != h]
         if changed:
-            title = "New schedule published" if any(d not in old for d in changed) else "Schedule changed"
-            self.send_status(chat_id, f"<b>{title}</b>\n" + self.status(group, chat_id=chat_id))
+            title = "schedule_new" if any(d not in old for d in changed) else "schedule_changed"
+            self.send_status(chat_id, f"<b>{t(self.lang(chat_id), title)}</b>\n" + self.status(group, chat_id=chat_id))
             chat["tracker_last"] = time.time()
-            log(f"chat {chat_id}: {title.lower()} ({', '.join(changed)})")
+            log(f"chat {chat_id}: {t('en', title).lower()} ({', '.join(changed)})")
         chat["sent"] = hashes
         if tracker and time.time() - chat.get("tracker_last", 0) >= tracker * 60 - TICK / 2:
             self.update_status(chat_id, self.status(group, chat_id=chat_id))
@@ -673,7 +669,7 @@ class Bot:
                 send = em["active"]
                 em.update(active=False, post=stored)
             if send and not first_run:   # first run rebuilds the state without resending old posts
-                self.broadcast(emergency_message(post, kind, self.channel))
+                self.broadcast(lambda lang, post=post, kind=kind: emergency_message(post, kind, lang))
                 log(f"channel post {post['id']}: {kind}, broadcast")
                 announced = True
         self.state["channel"] = self.channel
@@ -682,12 +678,13 @@ class Bot:
             self.save()
             self.flush()
 
-    def broadcast(self, text: str) -> None:
+    def broadcast(self, make_text) -> None:
+        """make_text(lang) -> text: every active chat gets it in its own language."""
         with self.lock:
             targets = [int(k) for k, c in self.state["chats"].items() if c.get("active")]
         for chat_id in targets:
             try:
-                self.send_alert(chat_id, text)
+                self.send_alert(chat_id, make_text(self.lang(chat_id)))
             except Exception as exc:
                 log(f"chat {chat_id}: broadcast failed: {exc}")
 
@@ -696,22 +693,23 @@ class Bot:
         if not off_min and not on_min:
             return
         group = chat["group"]
+        lang = self.lang(chat_id)
         done = set(chat.get("reminded", []))
         due = lambda at, n: n and at - timedelta(minutes=n) <= now < at
         left = lambda at: math.ceil((at - now).total_seconds() / 60)
-        when = lambda at: ("" if at.date() == now.date() else "tomorrow ") + f"{at:%H:%M}"
+        when = lambda at: ("" if at.date() == now.date() else t(lang, "tomorrow")) + f"{at:%H:%M}"
         for begins, ends, end_known in outage_starts(data, group, now):
             tag = f"{begins:%Y-%m-%d %H:%M}"
             if tag not in done and due(begins, off_min):
-                self.send_alert(chat_id, f"⚠️ Power goes off in {left(begins)} min: {when(begins)}-"
-                                      f"{span_end(begins, ends) if end_known else '?'} (group {group})")
+                self.send_alert(chat_id, t(lang, "remind_off", n=left(begins), start=when(begins), g=group,
+                                           end=span_end(begins, ends, lang) if end_known else "?"))
                 done.add(tag)
             on_tag = f"on {ends:%Y-%m-%d %H:%M}"
             if end_known and on_tag not in done and due(ends, on_min):
-                self.send_alert(chat_id, f"🔌 Power comes back in {left(ends)} min: {when(ends)} (group {group})")
+                self.send_alert(chat_id, t(lang, "remind_back", n=left(ends), t=when(ends), g=group))
                 done.add(on_tag)
         keep_from = f"{now - timedelta(hours=1):%Y-%m-%d %H:%M}"
-        chat["reminded"] = sorted(t for t in done if t.removeprefix("on ") >= keep_from)
+        chat["reminded"] = sorted(tag for tag in done if tag.removeprefix("on ") >= keep_from)
 
     def worker(self) -> None:
         while True:
@@ -740,10 +738,13 @@ class Bot:
             self.setup_channel(ch)
         for inv in self.inverters:
             self.setup_owner_group(inv)
-        try:
-            self.tg.call("setMyCommands", commands=[{"command": c, "description": d} for c, d in COMMANDS])
-        except Exception as exc:
-            log(f"setMyCommands failed: {exc}")
+        for code, commands in texts.COMMANDS.items():   # menu: English by default, Ukrainian for "uk" clients
+            extra = {} if code == "en" else {"language_code": code}
+            try:
+                self.tg.call("setMyCommands", commands=[{"command": c, "description": d} for c, d in commands],
+                             **extra)
+            except Exception as exc:
+                log(f"setMyCommands ({code}) failed: {exc}")
         for inv in self.inverters:
             log(f"inverter {inv.index} '{inv.name}' -> chat {inv.owner_chat}"
                 + (f", token until {inv.token_expires}" if inv.token_expires else ""))
