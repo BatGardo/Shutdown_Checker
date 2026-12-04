@@ -141,7 +141,17 @@ TEXTS: dict[str, dict[str, str]] = {
                           "DEYE_n_OWNER_CHAT у налаштуваннях Render."},
     "need_group": {"en": "Set your group first, for example: /group 33.1",
                    "uk": "Спочатку вкажіть групу, наприклад: /group 33.1"},
-    "lang_set": {"en": "Language: English.", "uk": "Мова: українська."},
+    "on": {"en": "on", "uk": "увімкнено"},
+    "off_word": {"en": "off", "uk": "вимкнено"},
+    "grid_delete_usage": {"en": "Deleting Grid Off/On alerts: {state}. Change: /grid_delete on or /grid_delete off",
+                          "uk": "Видалення сповіщень про світло (Grid Off/On): {state}. Змінити: /grid_delete on "
+                                "або /grid_delete off"},
+    "grid_delete_on": {"en": "Grid Off/On alerts will be deleted after {n} min.",
+                       "uk": "Сповіщення про світло (Grid Off/On) видалятимуться через {n} хв."},
+    "grid_delete_off": {"en": "Grid Off/On alerts will stay in this chat. Other messages are still deleted.",
+                        "uk": "Сповіщення про світло (Grid Off/On) залишатимуться в чаті. Інші повідомлення "
+                              "видаляються, як і раніше."},
+    "lang_set":{"en": "Language: English.", "uk": "Мова: українська."},
     "lang_usage": {"en": "Language: English. Change: /lang uk or /lang en",
                    "uk": "Мова: українська. Змінити: /lang uk або /lang en"},
     "help": {
@@ -154,6 +164,7 @@ TEXTS: dict[str, dict[str, str]] = {
               "/remind_on 15 - warn N minutes before power returns (0 = off)\n"
               "/deye - inverter grid status and battery (owner chats only)\n"
               "/lang uk - мова: українська\n"
+              "/grid_delete off - keep Grid Off/On alerts (on = delete after 30 min)\n"
               "/myid - this chat's id\n"
               "/stop - stop messages\n\n"
               "Always on: schedule changes and emergency outage announcements.\n"
@@ -167,6 +178,7 @@ TEXTS: dict[str, dict[str, str]] = {
               "/remind_on 15 - попереджати за N хвилин до повернення світла (0 = вимкнено)\n"
               "/deye - мережа й заряд батареї інвертора (лише для чату власника)\n"
               "/lang en - language: English\n"
+              "/grid_delete off - не видаляти сповіщення про світло (on = видаляти через 30 хв)\n"
               "/myid - id цього чату\n"
               "/stop - зупинити повідомлення\n\n"
               "Завжди: зміни графіка та оголошення про екстрені відключення.\n"
@@ -185,6 +197,7 @@ COMMANDS = {
         ("week", "Weekly template"),
         ("deye", "Inverter grid status and battery"),
         ("lang", "Language: /lang uk or /lang en"),
+        ("grid_delete", "Delete Grid Off/On alerts: on / off"),
         ("myid", "This chat's id"),
         ("stop", "Stop messages"),
     ],
@@ -197,6 +210,7 @@ COMMANDS = {
         ("week", "Тижневий шаблон"),
         ("deye", "Мережа й батарея інвертора"),
         ("lang", "Мова: /lang uk або /lang en"),
+        ("grid_delete", "Видаляти сповіщення про світло: on / off"),
         ("myid", "Id цього чату"),
         ("stop", "Зупинити повідомлення"),
     ],
@@ -208,6 +222,16 @@ def norm_lang(value: str | None) -> str | None:
     value = (value or "").strip().lower()
     value = ALIASES.get(value, value)
     return value if value in LANGS else None
+
+
+def norm_switch(value: str | None) -> bool | None:
+    """on/1/yes/так -> True, off/0/no/ні -> False, anything else (empty too) -> None."""
+    value = (value or "").strip().lower()
+    if value in ("on", "1", "yes", "true", "так", "увімк"):
+        return True
+    if value in ("off", "0", "no", "false", "ні", "вимк"):
+        return False
+    return None
 
 
 def t(lang: str | None, key: str, **values) -> str:

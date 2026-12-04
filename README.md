@@ -62,6 +62,7 @@ as an administrator with **Post messages** and **Delete messages of others**. Fo
 |---|---|
 | `CHANNEL_n_ID` | channel id (`-100…`, found the same way as `STATE_CHAT_ID`) |
 | `CHANNEL_n_GROUP` | outage group shown in that channel, e.g. `33.1`; empty = inverter-only channel (no schedule) |
+| `CHANNEL_n_GRID_DELETE` | `off` = keep Grid Off/On alerts in the channel; empty or `on` = delete them after 30 min like other alerts. Private chats: `/grid_delete off` |
 | `CHANNEL_n_LANG` | `uk` or `en`; empty = `DEFAULT_LANG` (itself `en` by default). Private chats switch with `/lang uk` |
 | `CHANNEL_n_TRACKER` | minutes between in-place status refreshes (no notification), `0` = off; default 10 |
 | `CHANNEL_n_REMIND` / `CHANNEL_n_REMIND_ON` | minutes before an outage / before power returns, `0` = off |

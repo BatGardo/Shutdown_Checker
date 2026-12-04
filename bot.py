@@ -10,6 +10,7 @@ Commands:
     /remind_on 15     warn 15 min before power comes back (0 = off)
     /deye             grid status and battery of the inverters linked to this chat
     /lang uk          language of this chat: uk or en (texts in texts.py)
+    /grid_delete off  keep Grid Off/On alerts in this chat (on = delete after ALERT_TTL, default)
     /myid             this chat's id (for DEYE_n_OWNER_CHAT)
     /stop             unsubscribe
 
@@ -335,11 +336,18 @@ class Bot:
         if old and old != msg["message_id"]:
             self.tg.delete(chat_id, old)
 
-    def send_alert(self, chat_id: int, text: str, loud: bool = False) -> None:
+    def send_alert(self, chat_id: int, text: str, loud: bool = False, keep: bool = False) -> None:
         """Every message except the status: alerts, reminders, replies. Silent unless loud (Grid Off/On).
-        Deleted after ALERT_TTL, so the chat keeps only the one status message."""
+        Deleted after ALERT_TTL, so the chat keeps only the one status message, unless keep."""
         msg = self.tg.send(chat_id, text, loud=loud)
-        self.schedule_delete(chat_id, msg["message_id"])
+        if not keep:
+            self.schedule_delete(chat_id, msg["message_id"])
+
+    def grid_delete(self, chat_id: int) -> bool:
+        """Whether Grid Off/On alerts in this chat are deleted after ALERT_TTL (default yes).
+        Set by CHANNEL_n_GRID_DELETE or /grid_delete; every other alert is always deleted."""
+        value = (self.state["chats"].get(str(chat_id)) or {}).get("grid_delete")
+        return True if value is None else bool(value)
 
     def schedule_delete(self, chat_id: int, message_id: int) -> None:
         with self.lock:
@@ -416,7 +424,8 @@ class Bot:
                 text = (t(lang, "grid_back", name=name, t=f"{when:%H:%M}", volts=volts, took=took,
                           bat=deye.battery(reading)) if present else
                         t(lang, "grid_lost", name=name, t=f"{when:%H:%M}", took=took, bat=deye.battery(reading)))
-                self.send_alert(owner, text, loud=True)   # the only messages with sound
+                self.send_alert(owner, text, loud=True,   # the only messages with sound
+                                keep=not self.grid_delete(owner))
                 log(f"{inv.key}: grid {'on' if present else 'off'}")
                 with self.lock:   # shown in the status: when the grid last came on / went off
                     st.update(present=present, since=when.isoformat(),
@@ -566,6 +575,17 @@ class Bot:
             self.send_alert(chat_id, t(lang, on_text, n=minutes) if minutes else t(lang, off_text))
             if name == "tracker" and minutes and self.need_group(chat_id, chat):
                 self.send_status(chat_id, self.status(chat["group"], chat_id=chat_id))
+        elif cmd == "/grid_delete":
+            value = texts.norm_switch(arg)
+            if value is None:
+                self.send_alert(chat_id, t(lang, "grid_delete_usage",
+                                           state=t(lang, "on" if self.grid_delete(chat_id) else "off_word")))
+                return
+            with self.lock:
+                chat["grid_delete"] = value
+                self.save()
+            self.send_alert(chat_id, t(lang, "grid_delete_on" if value else "grid_delete_off",
+                                       n=ALERT_TTL // 60))
         elif cmd == "/stop":
             with self.lock:
                 chat["active"] = False
@@ -624,12 +644,13 @@ class Bot:
             if chat.get("lang") != ch.lang and chat.get("status_msg"):
                 chat["needs_status"] = True   # repost the status in the new language
             chat.update(group=ch.group, tracker=ch.tracker, remind=ch.remind, remind_on=ch.remind_on,
-                        lang=ch.lang, active=True, is_channel=True)
+                        lang=ch.lang, grid_delete=ch.grid_delete, active=True, is_channel=True)
             self.save()
         if not ch.group and not self.owned(ch.chat_id):
             log(f"WARNING: channel {ch.chat_id} has no group and no inverter (DEYE_n_OWNER_CHAT): nothing to post")
         log(f"channel {ch.chat_id}: group {ch.group or 'none (inverter only)'}, tracker {ch.tracker} min, remind {ch.remind} min, "
-            f"remind_on {ch.remind_on} min, language {ch.lang or self.settings.default_lang}")
+            f"remind_on {ch.remind_on} min, language {ch.lang or self.settings.default_lang}, "
+            f"grid alerts {'deleted' if ch.grid_delete is not False else 'kept'}")
 
     def setup_owner_group(self, inv: Inverter) -> None:
         """DEYE_n_GROUP: subscribe the inverter owner's chat (private chat or channel) to that group,

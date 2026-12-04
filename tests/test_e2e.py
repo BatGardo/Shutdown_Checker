@@ -214,7 +214,8 @@ def main():
            "DEYE_2_GROUP": "4.1",
            "DEYE_7_NAME": "Seven", "DEYE_7_TOKEN": "TOK7", "DEYE_7_DEVICE_SN": "SN7", "DEYE_7_OWNER_CHAT": str(CHANNEL3),
            "DEYE_7_BASE_URL": f"http://127.0.0.1:{dy.server_port}/v1.0",
-           "CHANNEL_3_ID": str(CHANNEL3), "CHANNEL_3_GROUP": "", "CHANNEL_3_TRACKER": "10"}
+           "CHANNEL_3_ID": str(CHANNEL3), "CHANNEL_3_GROUP": "", "CHANNEL_3_TRACKER": "10",
+           "CHANNEL_3_GRID_DELETE": "off"}
 
     def start():
         return subprocess.Popen([sys.executable, str(ROOT / "main.py")], cwd=ROOT, env=env,
@@ -339,6 +340,17 @@ def main():
                                                            t, re.M) for c, _, t in TG.edits)),
               "status after grid back: both switch times and how long there was no power")
         channel3_count = len(msgs(CHANNEL3))
+        shared_lost = next(mid for c, mid, t in TG.ids if c == CHANNEL and "Shared: grid lost" in t)
+        check(wait(lambda: (CHANNEL, shared_lost) in TG.deleted, 20), "channel 1: grid alert deleted (default)")
+        seven_ids = [mid for c, mid, t in TG.ids if c == CHANNEL3 and "Seven: grid" in t]
+        time.sleep(10)   # past ALERT_TTL (8 s) since both alerts
+        check(len(seven_ids) == 2 and not any((CHANNEL3, mid) in TG.deleted for mid in seven_ids),
+              "CHANNEL_3_GRID_DELETE=off: grid alerts kept")
+        post(6, "/grid_delete off")
+        check(wait(lambda: any("залишатимуться в чаті" in t for t in msgs(6))), "/grid_delete off answered")
+        post(6, "/grid_delete")
+        check(wait(lambda: any("Видалення сповіщень про світло (Grid Off/On): вимкнено" in t for t in msgs(6))),
+              "/grid_delete shows the current setting")
         check(wait(lambda: TG.pinned is not None), "state saved as pinned document")
         saved = json.loads(TG.files[TG.pinned["document"]["file_id"]])
         check(saved["chats"].get("1", {}).get("group") == "33.1", "saved state has chat 1 group")

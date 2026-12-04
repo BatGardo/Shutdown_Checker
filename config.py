@@ -78,6 +78,7 @@ class Channel:
     remind: int = 0        # minutes before an outage, 0 = off
     remind_on: int = 0     # minutes before power returns, 0 = off
     lang: str | None = None  # "en" / "uk"; None = DEFAULT_LANG
+    grid_delete: bool | None = None  # delete Grid Off/On alerts after ALERT_TTL; None = yes (default)
 
 
 @dataclass
@@ -151,8 +152,12 @@ def read_channels(env: dict[str, str], warnings: list[str]) -> list[Channel]:
         lang = texts.norm_lang(env.get(p + "LANG"))
         if env.get(p + "LANG") and not lang:
             warnings.append(f"{p}LANG={env[p + 'LANG']} is not en or uk: default language used")
+        grid_delete = texts.norm_switch(env.get(p + "GRID_DELETE"))
+        if env.get(p + "GRID_DELETE") and grid_delete is None:
+            warnings.append(f"{p}GRID_DELETE={env[p + 'GRID_DELETE']} is not on/off: alerts are deleted")
         out.append(Channel(chat_id=chat_id, group=group, tracker=minutes("TRACKER", 10),
-                           remind=minutes("REMIND", 0), remind_on=minutes("REMIND_ON", 0), lang=lang))
+                           remind=minutes("REMIND", 0), remind_on=minutes("REMIND_ON", 0), lang=lang,
+                           grid_delete=grid_delete))
     return out
 
 
