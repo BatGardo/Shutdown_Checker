@@ -2,8 +2,10 @@
 
 Telegram bot for DTEK power outage schedules, hosted on Render's free plan.
 
-- Schedule for each user's own group (черга), from the public mirror
-  [Baskerville42/outage-data-ua](https://github.com/Baskerville42/outage-data-ua).
+- Schedule for each user's own group (черга). Kyiv: the actual schedule from the YASNO public API
+  (DTEK's own data). Weekly template and other regions: the public mirror
+  [Baskerville42/outage-data-ua](https://github.com/Baskerville42/outage-data-ua). If one source fails the
+  other is used; when the data is older than 2 hours the status says so.
 - Header: power now by schedule, and whether schedules apply or emergency outages are in effect
   (from the public channel [@esvitlo_kyiv_ua](https://t.me/s/esvitlo_kyiv_ua)).
 - Always sent: schedule changes, tomorrow's schedule, emergency outages start/end.

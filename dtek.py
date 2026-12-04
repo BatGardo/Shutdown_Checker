@@ -1,7 +1,9 @@
-"""DTEK power outage schedule for one group, read from the public GitHub mirror.
+"""DTEK power outage schedule for one group.
 
-Data source: https://github.com/Baskerville42/outage-data-ua (copy of the
-DisconSchedule object from dtek-kem.com.ua, refreshed about every 5 minutes).
+Data sources: https://github.com/Baskerville42/outage-data-ua (copy of the
+DisconSchedule object from dtek-kem.com.ua, normally refreshed about every 5 minutes;
+weekly template and other regions) and, for Kyiv, the actual schedule from the
+YASNO public API (app.yasno.ua), which wins for the days it has published.
 Standard library only.
 
 Usage:
@@ -55,10 +57,82 @@ def save_config(cfg: dict) -> None:
     CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def fetch(region: str) -> dict:
-    req = urllib.request.Request(MIRROR.format(region=region), headers={"User-Agent": "dtek-shutdowns-script"})
+def get_json(url: str, user_agent: str = "dtek-shutdowns-script"):
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch(region: str) -> dict:
+    """Mirror data (actual schedule + weekly template). For regions YASNO covers, the actual schedule
+    is taken from YASNO and merged in (the mirror stood still from 2026-11-30). Either source may fail
+    alone; only when both fail the error is raised."""
+    data, error = None, None
+    try:
+        data = get_json(MIRROR.format(region=region))
+    except Exception as exc:
+        error = exc
+    if region in YASNO_IDS:
+        try:
+            data = apply_yasno(data or {}, get_json(YASNO.format(*YASNO_IDS[region]), "Mozilla/5.0"))
+        except Exception as exc:
+            if data is None:
+                raise exc from error
+            data["yasnoError"] = f"{type(exc).__name__}: {exc}"
+    if data is None:
+        raise error
+    return data
+
+
+# YASNO (DTEK's retail brand) public API, the same data as the DTEK site. Region id, DSO id.
+YASNO = "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/{}/dsos/{}/planned-outages"
+YASNO_IDS = {"kyiv": (25, 902)}
+YASNO_TYPES = {"Definite": "off", "NotPlanned": "on"}   # anything else: "maybe"
+
+
+def yasno_slots(slots: list[dict]) -> list[str] | None:
+    """48 half-hour states from YASNO slots [{"start": 0, "end": 300, "type": "Definite"}, ...] (minutes)."""
+    if not slots:
+        return None
+    out = []
+    for i in range(48):
+        mid = i * 30 + 15
+        kind = next((s.get("type") for s in slots if s.get("start", 0) <= mid < s.get("end", 0)), "NotPlanned")
+        out.append(YASNO_TYPES.get(kind, "maybe"))
+    return out
+
+
+def apply_yasno(data: dict, yasno: dict) -> dict:
+    """Put YASNO's today/tomorrow into data["fact"]["data"] (same shape as the mirror: {timestamp of local
+    midnight: {"GPV33.1": slots}}), overriding the mirror for those days. Days YASNO has not published
+    (status WaitingForSchedule, no slots) are left as they were."""
+    fact = data.setdefault("fact", {})
+    days = fact.setdefault("data", {})
+    by_date = {datetime.fromtimestamp(int(ts)).date(): ts for ts in days}
+    updated, used = None, 0
+    for group, info in yasno.items():
+        if not isinstance(info, dict):
+            continue
+        for key in ("today", "tomorrow"):
+            day = info.get(key) or {}
+            slots = yasno_slots(day.get("slots") or [])
+            if slots is None or not day.get("date"):
+                continue
+            date = datetime.fromisoformat(day["date"]).astimezone().date()
+            ts = by_date.setdefault(date, str(int(datetime(date.year, date.month, date.day).timestamp())))
+            days.setdefault(ts, {})[group_key(group)] = slots
+            used += 1
+        try:
+            when = datetime.fromisoformat(info["updatedOn"]).astimezone()
+            updated = max(updated, when) if updated else when
+        except (KeyError, TypeError, ValueError):
+            pass
+    if not used:
+        raise ValueError("YASNO returned no schedule")
+    if updated:
+        fact["update"] = f"{updated:%d.%m.%Y %H:%M}"
+    data["yasnoAt"] = datetime.now().isoformat(timespec="seconds")
+    return data
 
 
 def group_key(group: str) -> str:
@@ -67,7 +141,9 @@ def group_key(group: str) -> str:
 
 
 def known_groups(data: dict) -> list[str]:
-    names = data.get("preset", {}).get("sch_names", {})
+    names = set(data.get("preset", {}).get("sch_names", {}))
+    for groups in data.get("fact", {}).get("data", {}).values():
+        names |= {g for g in groups if g.startswith("GPV")}
     return sorted(names, key=lambda k: tuple(int(p) for p in k[3:].split(".")))
 
 
@@ -85,7 +161,10 @@ def ask_group(data: dict) -> str:
 # ---------- schedule logic ----------
 
 def half_slots(hours: dict) -> list[str]:
-    """48 half-hour states from {"1": "yes", ..., "24": "no"}; hour "1" is 00:00-01:00."""
+    """48 half-hour states from {"1": "yes", ..., "24": "no"}; hour "1" is 00:00-01:00.
+    A list is already 48 states (YASNO days, see apply_yasno)."""
+    if isinstance(hours, list):
+        return list(hours)
     slots: list[str] = []
     for h in range(1, 25):
         slots.extend(HALVES.get(hours.get(str(h), "yes"), ("maybe", "maybe")))
@@ -221,21 +300,44 @@ def report_parts(data: dict, group: str, week: bool = False,
             out += describe(plan, lang) if plan else [t(lang, "no_data")]
 
     out += ["", t(lang, "updated_by_dtek", t=data.get("fact", {}).get("update", "?"))]
+    warning = freshness_warning(data, lang)
+    if warning:
+        out.append(warning)
+    return header, out
+
+
+STALE_AFTER = timedelta(hours=2)   # the mirror normally commits every ~5 minutes
+
+
+def freshness_warning(data: dict, lang: str = "en", now: datetime | None = None) -> str | None:
+    """None when the actual schedule was read live (YASNO answered) or the mirror is fresh. Otherwise
+    a warning: the mirror says the DTEK site fails, or the mirror itself has not updated for a while."""
+    if data.get("yasnoAt"):
+        return None
     status = data.get("lastUpdateStatus", {})
     if status and not status.get("ok", True):
-        out.append(stale_warning(data.get("lastUpdated"), lang))
-    return header, out
+        return stale_warning(data.get("lastUpdated"), lang)
+    when = parse_utc(data.get("lastUpdated"))
+    if when and (now or datetime.now().astimezone()) - when > STALE_AFTER:
+        return t(lang, "source_stale", t=short_time(when))
+    return None
+
+
+def parse_utc(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+    except (AttributeError, ValueError):
+        return None
+
+
+def short_time(when: datetime) -> str:
+    return f"{when:%H:%M}" if when.date() == datetime.now().date() else f"{when:%d.%m %H:%M}"
 
 
 def stale_warning(last_ok: str | None, lang: str = "en") -> str:
     """Plain-language warning when the mirror could not read the DTEK site on its last run."""
-    since = ""
-    try:
-        when = datetime.fromisoformat(last_ok.replace("Z", "+00:00")).astimezone()
-        since = t(lang, "since", t=f"{when:%H:%M}" if when.date() == datetime.now().date() else f"{when:%d.%m %H:%M}")
-    except (AttributeError, ValueError):
-        pass
-    return t(lang, "stale", since=since)
+    when = parse_utc(last_ok)
+    return t(lang, "stale", since=t(lang, "since", t=short_time(when)) if when else "")
 
 
 def signature(data: dict, gkey: str) -> str:

@@ -43,6 +43,8 @@ TEXTS: dict[str, dict[str, str]] = {
     "since": {"en": " since {t}", "uk": " з {t}"},
     "stale": {"en": "⚠️ DTEK site is not responding{since}, the schedule may be outdated.",
               "uk": "⚠️ Сайт ДТЕК не відповідає{since}, графік може бути застарілим."},
+    "source_stale": {"en": "⚠️ Schedule data has not been updated since {t}, the schedule may be outdated.",
+                     "uk": "⚠️ Дані графіка не оновлювались з {t}, графік може бути застарілим."},
 
     # ---------- inverter (deye.py) ----------
     "grid_on": {"en": "✅ grid ON", "uk": "✅ є мережа"},

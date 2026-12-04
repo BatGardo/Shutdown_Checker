@@ -233,6 +233,8 @@ class Bot:
         if self.data is None or time.time() - self.fetched_at > FETCH_EVERY:
             self.data = dtek.fetch(self.region)
             self.fetched_at = time.time()
+            if self.data.get("yasnoError"):
+                log(f"YASNO failed, mirror only: {self.data['yasnoError']}")
         return self.data
 
     def refresh_posts(self) -> list[dict]:
