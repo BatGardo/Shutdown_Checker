@@ -50,7 +50,12 @@ TEXTS: dict[str, dict[str, str]] = {
     "grid_unknown": {"en": "❓ grid unknown", "uk": "❓ мережа невідома"},
     "grid_unknown_long": {"en": "❓ unknown (no grid voltage in inverter data)",
                           "uk": "❓ невідомо (у даних інвертора немає напруги мережі)"},
-    "data_old": {"en": " (data {n} min old)", "uk": " (дані {n} хв тому)"},
+    "switches": {"en": "   🔌 Grid on: {on} · off: {off}", "uk": "   🔌 Світло увімкнули: {on} · вимкнули: {off}"},
+    "was_off": {"en": " — no power for {d}", "uk": " — світла не було {d}"},
+    "was_on": {"en": " — power was on for {d}", "uk": " — світло було {d}"},
+    "dur_h": {"en": "{h} h", "uk": "{h} год"},
+    "dur_m": {"en": "{m} min", "uk": "{m} хв"},
+    "data_old":{"en": " (data {n} min old)", "uk": " (дані {n} хв тому)"},
     "data_at": {"en": "data {t}, {n} min ago", "uk": "дані {t}, {n} хв тому"},
     "volt": {"en": "V", "uk": "В"},
     "hertz": {"en": "Hz", "uk": "Гц"},
@@ -74,12 +79,12 @@ TEXTS: dict[str, dict[str, str]] = {
     "source": {"en": "Source", "uk": "Джерело"},
 
     # ---------- inverter alerts ----------
-    "grid_lost": {"en": "⚡ <b>{name}: grid lost</b> at {t}{took}. Running on the battery: {bat}",
-                  "uk": "⚡ <b>{name}: мережа зникла</b> о {t}{took}. Працюємо від батареї: {bat}"},
-    "grid_back": {"en": "✅ <b>{name}: grid is back</b> at {t}{volts}{took}. {bat}",
-                  "uk": "✅ <b>{name}: мережа повернулася</b> о {t}{volts}{took}. {bat}"},
-    "took_without": {"en": " after {h} h {m} min without grid", "uk": " після {h} год {m} хв без мережі"},
-    "took_with": {"en": " after {h} h {m} min with grid", "uk": " після {h} год {m} хв з мережею"},
+    "grid_lost": {"en": "⚡ <b>{name}: grid lost</b> at {t}.{took} Running on the battery: {bat}",
+                  "uk": "⚡ <b>{name}: мережа зникла</b> о {t}.{took} Працюємо від батареї: {bat}"},
+    "grid_back": {"en": "✅ <b>{name}: grid is back</b> at {t}{volts}.{took} {bat}",
+                  "uk": "✅ <b>{name}: мережа повернулася</b> о {t}{volts}.{took} {bat}"},
+    "took_without": {"en": " No power for {d}.", "uk": " Світла не було {d}."},
+    "took_with": {"en": " Power was on for {d}.", "uk": " Світло було {d}."},
     "deye_unreadable": {"en": "🏠 {name}: cannot read Deye Cloud for {n} min: {err}\nIf the token expired, run "
                               "Deye register.bat again and send the new lines to the bot admin (slot DEYE_{i}).",
                         "uk": "🏠 {name}: не вдається прочитати Deye Cloud уже {n} хв: {err}\nЯкщо токен "

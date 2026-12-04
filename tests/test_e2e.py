@@ -328,6 +328,16 @@ def main():
                                for c, mid, t in TG.edits)), "channel 3 status edited right after grid change")
         DY.volts["SN7"] = 230.0
         check(wait(lambda: any("Seven: grid is back" in t for t in msgs(CHANNEL3))), "channel 3 gets grid back")
+        back = next(t for t in msgs(CHANNEL3) if "Seven: grid is back" in t)
+        check(re.search(r"\. No power for \d+ min\. 🔋", back), f"grid back alert says how long there was no power {back!r}")
+        lost = next(t for t in msgs(CHANNEL3) if "Seven: grid lost" in t)
+        check("Power was on for" not in lost, "first grid lost after start: no made-up duration")
+        hm = r"\d\d:\d\d"
+        check(any(c == CHANNEL3 and re.search(rf"Grid on: — · off: {hm} \(0 min\)$", t, re.M) for c, _, t in TG.edits),
+              "status after grid lost: off time shown, on time unknown yet")
+        check(wait(lambda: any(c == CHANNEL3 and re.search(rf"Grid on: {hm} \(0 min\) · off: {hm} — no power for 0 min$",
+                                                           t, re.M) for c, _, t in TG.edits)),
+              "status after grid back: both switch times and how long there was no power")
         channel3_count = len(msgs(CHANNEL3))
         check(wait(lambda: TG.pinned is not None), "state saved as pinned document")
         saved = json.loads(TG.files[TG.pinned["document"]["file_id"]])
@@ -360,6 +370,8 @@ def main():
         check(len(msgs(CHANNEL)) == channel_count, f"restart: channel status not reposted {[t[:60] for t in msgs(CHANNEL)[channel_count:]]}")
         check(len(msgs(CHANNEL2)) == 1, "restart: channel 2 status not reposted")
         check(len(msgs(CHANNEL3)) == channel3_count, "restart: channel 3 status not reposted")
+        inv7 = saved2.get("deye", {}).get("inv7", {})
+        check(inv7.get("on_at") and inv7.get("off_at"), f"restart: switch times kept in state {inv7}")
     finally:
         proc.terminate()
         out2 = proc.communicate(timeout=10)[0]

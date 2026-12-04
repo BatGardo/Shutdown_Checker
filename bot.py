@@ -168,6 +168,14 @@ def span_end(begins: datetime, ends: datetime, lang: str = "en") -> str:
     return f"{ends:%H:%M}" + t(lang, "next_day")
 
 
+def duration(lang: str, span: timedelta) -> str:
+    """'4 h 53 min', '5 h', '12 min' (Ukrainian: год / хв)."""
+    mins = max(0, int(span.total_seconds() // 60))
+    h, m = divmod(mins, 60)
+    parts = ([t(lang, "dur_h", h=h)] if h else []) + ([t(lang, "dur_m", m=m)] if m or not h else [])
+    return " ".join(parts)
+
+
 def pre(text: str) -> str:
     return f"<pre>{html.escape(text)}</pre>"
 
@@ -269,7 +277,34 @@ class Bot:
                     lines.append(t(lang, "inverter_error", name=inv.name, err=exc))
                     continue
             lines.append(deye.short(reading, inv.name, lang))
+            switches = self.switch_line(inv, lang)
+            if switches:
+                lines.append(switches)
         return lines
+
+    def switch_line(self, inv: Inverter, lang: str) -> str | None:
+        """'   Grid on: 14:05 (2 h 10 min) · off: 09:12 — no power for 4 h 53 min' from the last real
+        switches (not the schedule): the current state with how long it lasts, then the previous period."""
+        st = self.state.get("deye", {}).get(inv.key, {})
+        if not st.get("on_at") and not st.get("off_at"):
+            return None
+        now = datetime.now()
+        at = {k: datetime.fromisoformat(st[k]) for k in ("on_at", "off_at") if st.get(k)}
+        current = "on_at" if st.get("present") else "off_at"
+
+        def fmt(key: str) -> str:
+            if key not in at:
+                return "—"
+            text = f"{at[key]:%H:%M}" if at[key].date() == now.date() else f"{at[key]:%d.%m %H:%M}"
+            if key == current:   # the current state: add how long it lasts
+                text += f" ({duration(lang, now - at[key])})"
+            return text
+
+        line = t(lang, "switches", on=fmt("on_at"), off=fmt("off_at"))
+        previous = "off_at" if current == "on_at" else "on_at"
+        if current in at and previous in at and at[previous] <= at[current]:   # the period that just ended
+            line += t(lang, "was_off" if current == "on_at" else "was_on", d=duration(lang, at[current] - at[previous]))
+        return line
 
     # ---------- message housekeeping ----------
     def update_status(self, chat_id: int, text: str) -> None:
@@ -371,25 +406,27 @@ class Bot:
         if present is not None:
             when = at or datetime.now()
             if st.get("present") is not None and present != st["present"]:
-                took = ""
-                if st.get("since"):
-                    mins = int((when - datetime.fromisoformat(st["since"])).total_seconds() // 60)
-                    if mins > 0:
-                        took = t(lang, "took_without" if present else "took_with", h=mins // 60, m=mins % 60)
+                # How long the period that just ended lasted: only from a real switch (the first reading after
+                # a start is not one, its period began earlier).
+                took, began = "", st.get("off_at" if present else "on_at")
+                if began and datetime.fromisoformat(began) < when:
+                    took = t(lang, "took_without" if present else "took_with",
+                             d=duration(lang, when - datetime.fromisoformat(began)))
                 volts = f" ({reading['volts']:g} {t(lang, 'volt')})" if reading["volts"] is not None else ""
                 text = (t(lang, "grid_back", name=name, t=f"{when:%H:%M}", volts=volts, took=took,
                           bat=deye.battery(reading)) if present else
                         t(lang, "grid_lost", name=name, t=f"{when:%H:%M}", took=took, bat=deye.battery(reading)))
                 self.send_alert(owner, text, loud=True)   # the only messages with sound
                 log(f"{inv.key}: grid {'on' if present else 'off'}")
-                self.refresh_status(owner)
-            if present != st.get("present"):
-                announced = st.get("present") is not None
-                st.update(present=present, since=when.isoformat())
-                if announced:   # save at once, so a crash/restart does not announce it again
+                with self.lock:   # shown in the status: when the grid last came on / went off
+                    st.update(present=present, since=when.isoformat(),
+                              **{"on_at" if present else "off_at": when.isoformat()})
                     self.save()
-                    self.flush()
-                    return
+                self.flush()   # at once, so a crash/restart does not announce it again
+                self.refresh_status(owner)
+                return
+            if present != st.get("present"):   # first reading: state remembered silently, switch time unknown
+                st.update(present=present, since=when.isoformat())
         self.save()
 
     def refresh_status(self, chat_id: int) -> None:
