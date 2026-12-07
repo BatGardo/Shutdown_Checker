@@ -63,10 +63,15 @@ CHANNELS = {"kyiv": "esvitlo_kyiv_ua"}
 # The channel sometimes deletes the "скасовані" post minutes later, so the "зараз діють графіки"
 # reminder must end emergency mode too. Other posts (news, "schedules will apply tomorrow",
 # "most of the city is without power") do not change the state.
+# Only the city of Kyiv counts (2026-12-07): start and cancel posts must say "у Києві" and must not mention
+# the region ("Київщина", "область"), e.g. "на частині Київщини запроваджено екстрені відключення" is not ours.
+# Start needs the user's word "застосов…" ("запроваджено" was dropped: it came only in region posts).
 EMERGENCY_RE = r"(екстрен|аварійн)\w*\s+відключ"
-APPLIED_RE = r"застосов\w*|запровадж\w*"
+APPLIED_RE = r"застосов\w*"
 CANCEL_RE = r"скасов\w*|скасува\w*"
 SCHEDULES_NOW_RE = r"(зараз|наразі|знову)\s+(діють|діятимуть)\s+графік"
+KYIV_RE = r"\bу\s+Києві\b"
+REGION_RE = r"Київщин\w*|област\w*"   # not "район": Kyiv city has districts too
 EMERGENCY_REPEAT = timedelta(hours=3)
 
 DEYE_EVERY = _seconds("DEYE_POLL_SECONDS", 300)   # seconds between Deye Cloud polls per inverter
@@ -110,7 +115,9 @@ def fetch_channel_posts(channel: str) -> list[dict]:
 def classify(post: dict) -> str | None:
     """'emergency' (started), 'schedules_back' (cancelled / schedules apply now) or None."""
     text = post["text"]
-    if re.search(EMERGENCY_RE, text, re.I):
+    if re.search(REGION_RE, text, re.I):
+        return None
+    if re.search(EMERGENCY_RE, text, re.I) and re.search(KYIV_RE, text, re.I):
         if re.search(CANCEL_RE, text, re.I):
             return "schedules_back"
         if re.search(APPLIED_RE, text, re.I):
@@ -711,6 +718,11 @@ class Bot:
         last = self.state.get("channel_last_id")
         first_run = last is None or self.state.get("channel") != self.channel
         em = self.state.setdefault("emergency", {"active": False, "alert_at": None, "post": None})
+        if em.get("active") and em.get("post") and classify(em["post"]) != "emergency":
+            # Started by a post the current rules no longer accept (e.g. a Kyiv-region post): undo silently.
+            log(f"channel post {em['post'].get('id')} no longer counts as emergency: mode reset to schedules")
+            em.update(active=False, alert_at=None)
+            self.save()
         announced = False
         for post in posts:
             if not first_run and post["id"] <= last:
