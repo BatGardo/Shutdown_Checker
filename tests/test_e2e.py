@@ -333,6 +333,7 @@ def main():
         check(re.search(r"\. No power for \d+ min\. 🔋", back), f"grid back alert says how long there was no power {back!r}")
         lost = next(t for t in msgs(CHANNEL3) if "Seven: grid lost" in t)
         check("Power was on for" not in lost, "first grid lost after start: no made-up duration")
+        check("🕒" not in lost and "🚨" not in lost, "channel without a group: no return time in grid lost")
         hm = r"\d\d:\d\d"
         check(any(c == CHANNEL3 and re.search(rf"Grid on: — · off: {hm} \(0 min\)$", t, re.M) for c, _, t in TG.edits),
               "status after grid lost: off time shown, on time unknown yet")

@@ -52,6 +52,7 @@ FETCH_EVERY = 5 * 60                         # seconds between mirror and channe
 TICK = _seconds("TICK_SECONDS", 30)          # seconds between checks
 SAVE_EVERY = _seconds("SAVE_SECONDS", 30)    # seconds between state saves (only when something changed)
 EMERGENCY_FRESH = timedelta(hours=24)
+EARLY_OFF = timedelta(minutes=30)            # grid lost this long before a scheduled outage = that outage
 
 # Channel with emergency news per region. DTEK's own @dtek_ua is late, so Kyiv uses "єСвітло Київ".
 CHANNELS = {"kyiv": "esvitlo_kyiv_ua"}
@@ -174,6 +175,20 @@ def span_end(begins: datetime, ends: datetime, lang: str = "en") -> str:
     if ends == datetime.combine(begins.date() + timedelta(days=1), datetime.min.time()):
         return "24:00"
     return f"{ends:%H:%M}" + t(lang, "next_day")
+
+
+def return_note(data: dict, group: str, when: datetime, lang: str = "en") -> str:
+    """Line for the grid-lost alert: when power should return by the actual schedule. The outage may have
+    started up to EARLY_OFF ahead of the schedule. '' when there is no actual schedule for that day."""
+    today = next((s for d, s in dtek.fact_days(data, dtek.group_key(group)) if d.date() == when.date()), None)
+    if today is None:
+        return ""
+    for begins, ends, end_known in outage_starts(data, group, when):
+        if begins - EARLY_OFF <= when < ends:
+            return "\n" + t(lang, "return_at" if end_known else "return_not_before", t=span_end(when, ends, lang))
+    if today[when.hour * 2 + when.minute // 30] == "maybe":
+        return ""
+    return "\n" + t(lang, "return_unplanned")
 
 
 def duration(lang: str, span: timedelta) -> str:
@@ -432,7 +447,8 @@ class Bot:
                 volts = f" ({reading['volts']:g} {t(lang, 'volt')})" if reading["volts"] is not None else ""
                 text = (t(lang, "grid_back", name=name, t=f"{when:%H:%M}", volts=volts, took=took,
                           bat=deye.battery(reading)) if present else
-                        t(lang, "grid_lost", name=name, t=f"{when:%H:%M}", took=took, bat=deye.battery(reading)))
+                        t(lang, "grid_lost", name=name, t=f"{when:%H:%M}", took=took, bat=deye.battery(reading))
+                        + self.expected_return(inv, when, lang))
                 self.send_alert(owner, text, loud=True,   # the only messages with sound
                                 keep=not self.grid_delete(owner))
                 log(f"{inv.key}: grid {'on' if present else 'off'}")
@@ -446,6 +462,20 @@ class Bot:
             if present != st.get("present"):   # first reading: state remembered silently, switch time unknown
                 st.update(present=present, since=when.isoformat())
         self.save()
+
+    def expected_return(self, inv: Inverter, when: datetime, lang: str) -> str:
+        """return_note() for the owner chat's group (else DEYE_n_GROUP). Never raises: a schedule problem
+        must not hold back the grid-lost alert."""
+        group = (self.state["chats"].get(str(inv.owner_chat)) or {}).get("group") or inv.group
+        if not group:
+            return ""
+        try:
+            if self.emergency_now():
+                return "\n" + t(lang, "return_emergency")
+            return return_note(self.refresh(), group, when, lang)
+        except Exception as exc:
+            log(f"{inv.key}: no expected return time: {exc}")
+            return ""
 
     def refresh_status(self, chat_id: int) -> None:
         """Edit the chat's status in place right away (after a grid change), if it has one."""

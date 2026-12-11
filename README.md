@@ -12,7 +12,8 @@ Telegram bot for DTEK power outage schedules, hosted on Render's free plan.
 - Options per user: `/tracker N` (status every N min), `/remind N` (before an outage),
   `/remind_on N` (before power returns).
 - Deye inverters, **read-only**: grid on/off and battery SoC, each inverter to its owner chat only.
-  The code refuses every Deye API call except three read endpoints.
+  The code refuses every Deye API call except three read endpoints. The grid-lost alert also says when
+  power should return by the schedule of that chat's group.
 
 Standard library only, no dependencies.
 
